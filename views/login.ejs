@@ -1,0 +1,40 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Login | JOROB</title>
+  <style>
+    *{box-sizing:border-box}
+    body{margin:0;background:linear-gradient(135deg,#102b4e,#246b74);font-family:Arial,sans-serif;min-height:100vh;display:grid;place-items:center;padding:18px}
+    .login{width:100%;max-width:420px;background:white;padding:30px;border-radius:15px;box-shadow:0 10px 35px #0003}
+    h1{font-size:23px;color:#17365d}
+    p{color:#667085}
+    label{display:block;margin-top:18px;font-weight:bold}
+    input{width:100%;padding:13px;margin-top:7px;border:1px solid #ccd3df;border-radius:7px}
+    button{width:100%;padding:14px;margin-top:24px;background:#17365d;color:white;border:0;border-radius:7px;font-weight:bold}
+    .error{padding:12px;background:#fee2e2;color:#991b1b;border-radius:7px}
+  </style>
+</head>
+<body>
+  <div class="login">
+    <h1>JOROB TENT AND CHAIRS SERVICES</h1>
+    <p>Business management system</p>
+
+    <% if (error) { %>
+      <div class="error"><%= error %></div>
+    <% } %>
+
+    <form method="POST" action="/login">
+      <label>Username</label>
+      <input name="username" autocomplete="username" required>
+
+      <label>Password</label>
+      <input type="password" name="password" autocomplete="current-password" required>
+
+      <button type="submit">Sign in</button>
+    </form>
+  </div>
+</body>
+</html>
