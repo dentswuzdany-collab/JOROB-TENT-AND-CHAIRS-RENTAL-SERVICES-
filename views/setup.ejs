@@ -1,0 +1,47 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Administrator Setup | JOROB</title>
+  <style>
+    *{box-sizing:border-box}
+    body{margin:0;background:#eef2f7;font-family:Arial,sans-serif;color:#172033}
+    .container{max-width:440px;margin:45px auto;padding:25px;background:white;border-radius:14px;box-shadow:0 5px 25px #0001}
+    h1{font-size:23px;color:#17365d}
+    p{color:#667085;line-height:1.5}
+    label{display:block;margin-top:15px;font-weight:bold}
+    input{width:100%;padding:13px;margin-top:7px;border:1px solid #ccd3df;border-radius:7px}
+    button{width:100%;padding:14px;margin-top:22px;border:0;border-radius:7px;background:#17365d;color:white;font-weight:bold}
+    .error{background:#fee2e2;color:#991b1b;padding:12px;border-radius:7px}
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>JOROB TENT AND CHAIRS SERVICES</h1>
+    <h2>Administrator registration</h2>
+    <p>Create the first administrator account to begin managing the business.</p>
+
+    <% if (error) { %>
+      <div class="error"><%= error %></div>
+    <% } %>
+
+    <form method="POST" action="/setup">
+      <label>Administrator full name</label>
+      <input name="full_name" required>
+
+      <label>Username</label>
+      <input name="username" required autocomplete="username">
+
+      <label>Password</label>
+      <input type="password" name="password" minlength="10" required>
+
+      <label>Confirm password</label>
+      <input type="password" name="confirm_password" minlength="10" required>
+
+      <button type="submit">Create administrator account</button>
+    </form>
+  </div>
+</body>
+</html>
