@@ -1,0 +1,115 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Staff Dashboard | JOROB</title>
+  <style>
+    *{box-sizing:border-box}
+    body{margin:0;background:#f1f5f9;font-family:Arial,sans-serif;color:#1e293b}
+    header{background:#17365d;color:white;padding:20px}
+    header p{color:#dbeafe}
+    main{padding:18px;max-width:1100px;margin:auto}
+    .actions{display:flex;gap:10px;flex-wrap:wrap;margin:18px 0}
+    .actions a,.actions button{padding:12px 16px;background:#087857;color:white;border:0;border-radius:7px;text-decoration:none;font-weight:bold}
+    .actions button{background:#17365d}
+    .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+    .card{background:white;padding:15px;border-radius:9px}
+    table{width:100%;border-collapse:collapse;background:white;margin-top:12px}
+    th,td{text-align:left;padding:12px;border-bottom:1px solid #e2e8f0;font-size:13px}
+    th{background:#e8eef5}
+    .table-wrap{overflow-x:auto}
+    .status{color:#087857;font-weight:bold}
+    @media(max-width:600px){th,td{padding:9px;font-size:12px}}
+  </style>
+</head>
+<body>
+<header>
+  <h2>JOROB TENT AND CHAIRS SERVICES</h2>
+  <p>Staff workspace | <%= user.full_name %></p>
+  <form method="POST" action="/logout">
+    <button type="submit">Logout</button>
+  </form>
+</header>
+
+<main>
+  <h2>Daily work</h2>
+
+  <div class="actions">
+    <% if (!checkedIn) { %>
+      <form method="POST" action="/staff/attendance">
+        <button type="submit">Check in for today</button>
+      </form>
+    <% } else { %>
+      <strong class="status">Your attendance is recorded for today.</strong>
+    <% } %>
+    <a href="/staff/new-hire">Register new hire</a>
+  </div>
+
+  <h2>Equipment availability</h2>
+
+  <div class="grid">
+    <% equipment.forEach(item => { %>
+      <div class="card">
+        <strong><%= item.name %></strong>
+        <p>Category: <%= item.category %></p>
+        <p>Total stock: <%= item.total_stock %></p>
+        <p>Committed: <%= item.committed %></p>
+        <h3>Available: <%= item.available %></h3>
+      </div>
+    <% }) %>
+  </div>
+
+  <h2>Active customer hires</h2>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Client</th>
+          <th>Phone</th>
+          <th>Destination</th>
+          <th>Hire period</th>
+          <th>Status</th>
+          <th>Total charge</th>
+          <th>Paid</th>
+          <th>Balance</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        <% bookings.forEach(b => { %>
+          <tr>
+            <td><%= b.full_name %></td>
+            <td><%= b.phone %></td>
+            <td><%= b.destination %></td>
+            <td><%= b.hire_start %> to <%= b.hire_end %></td>
+            <td><%= b.status %></td>
+            <td>UGX <%= Number(b.total_charge).toLocaleString() %></td>
+            <td>UGX <%= Number(b.paid).toLocaleString() %></td>
+            <td>UGX <%= Math.max(0,Number(b.total_charge)-Number(b.paid)).toLocaleString() %></td>
+            <td>
+              <% if (b.status === "booked") { %>
+                <form method="POST" action="/staff/booking/<%= b.id %>/handover">
+                  <button type="submit">Confirm handover</button>
+                </form>
+              <% } %>
+
+              <% if (b.status === "hired") { %>
+                <a href="/staff/returns/<%= b.id %>">Record return</a>
+              <% } %>
+
+              <form method="POST" action="/staff/booking/<%= b.id %>/payment">
+                <input type="number" name="amount" min="1" step="0.01" placeholder="Cash received" required>
+                <button type="submit">Record cash</button>
+              </form>
+            </td>
+          </tr>
+        <% }) %>
+      </tbody>
+    </table>
+  </div>
+</main>
+</body>
+</html>
