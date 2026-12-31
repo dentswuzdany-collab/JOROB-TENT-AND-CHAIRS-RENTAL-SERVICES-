@@ -1,0 +1,976 @@
+
+require("dotenv").config();
+
+const express = require("express");
+const session = require("express-session");
+const PgSession = require("connect-pg-simple")(session);
+const { Pool } = require("pg");
+const bcrypt = require("bcryptjs");
+const helmet = require("helmet");
+const path = require("path");
+
+const app = express();
+const PORT = process.env.PORT || 3000;
+
+if (!process.env.DATABASE_URL) {
+  throw new Error("DATABASE_URL is missing. Add it to your environment variables.");
+}
+
+if (!process.env.SESSION_SECRET) {
+  throw new Error("SESSION_SECRET is missing. Add it to your environment variables.");
+}
+
+const pool = new Pool({
+  connectionString: process.env.DATABASE_URL,
+  ssl: process.env.NODE_ENV === "production"
+    ? { rejectUnauthorized: false }
+    : false,
+  connectionTimeoutMillis: 15000
+});
+
+app.set("view engine", "ejs");
+app.set("views", path.join(__dirname, "views"));
+app.set("trust proxy", 1);
+
+app.use(helmet({
+  contentSecurityPolicy: false
+}));
+
+app.use(express.urlencoded({
+  extended: true,
+  limit: "1mb"
+}));
+
+app.use(express.json({
+  limit: "1mb"
+}));
+
+app.use(express.static(path.join(__dirname, "public")));
+
+app.use(session({
+  store: new PgSession({
+    pool,
+    tableName: "session",
+    createTableIfMissing: true
+  }),
+  secret: process.env.SESSION_SECRET,
+  resave: false,
+  saveUninitialized: false,
+  cookie: {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax",
+    maxAge: 1000 * 60 * 60 * 12
+  }
+}));
+
+// --------------------------------------------------
+// GENERAL HELPERS
+// --------------------------------------------------
+
+function asyncRoute(handler) {
+  return (req, res, next) => {
+    Promise.resolve(handler(req, res, next)).catch(next);
+  };
+}
+
+function validPositiveNumber(value) {
+  const number = Number(value);
+  return Number.isFinite(number) && number > 0;
+}
+
+function validNonNegativeNumber(value) {
+  const number = Number(value);
+  return Number.isFinite(number) && number >= 0;
+}
+
+function validDate(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(value || ""))) {
+    return false;
+  }
+
+  const date = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(date.getTime()) &&
+    date.toISOString().slice(0, 10) === value;
+}
+
+function addDays(dateString, days) {
+  const date = new Date(`${dateString}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + Number(days));
+  return date.toISOString().slice(0, 10);
+}
+
+function money(value) {
+  return Number(value || 0);
+}
+
+function currentUser(req) {
+  return req.session.user || null;
+}
+
+function requireLogin(req, res, next) {
+  if (!req.session.user) {
+    return res.redirect("/login");
+  }
+  next();
+}
+
+function requireAdmin(req, res, next) {
+  if (!req.session.user) {
+    return res.redirect("/login");
+  }
+
+  if (req.session.user.role !== "admin") {
+    return res.status(403).send("Access denied. Administrator access is required.");
+  }
+
+  next();
+}
+
+function requireStaff(req, res, next) {
+  if (!req.session.user) {
+    return res.redirect("/login");
+  }
+
+  if (req.session.user.role !== "staff") {
+    return res.status(403).send("Access denied. Staff access is required.");
+  }
+
+  next();
+}
+
+app.use((req, res, next) => {
+  res.locals.currentUser = currentUser(req);
+  res.locals.currency = "UGX";
+  next();
+});
+
+// --------------------------------------------------
+// DATABASE SETUP
+// --------------------------------------------------
+
+async function initializeDatabase() {
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS users (
+      id SERIAL PRIMARY KEY,
+      full_name VARCHAR(150) NOT NULL,
+      username VARCHAR(100) UNIQUE NOT NULL,
+      phone VARCHAR(30),
+      password_hash TEXT NOT NULL,
+      role VARCHAR(20) NOT NULL CHECK (role IN ('admin', 'staff')),
+      active BOOLEAN NOT NULL DEFAULT TRUE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+
+    CREATE TABLE IF NOT EXISTS equipment (
+      id SERIAL PRIMARY KEY,
+      name VARCHAR(150) NOT NULL,
+      category VARCHAR(100) NOT NULL,
+      total_stock INTEGER NOT NULL DEFAULT 0 CHECK (total_stock >= 0),
+      daily_price NUMERIC(14,2) NOT NULL DEFAULT 0 CHECK (daily_price >= 0),
+      active BOOLEAN NOT NULL DEFAULT TRUE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+
+    CREATE TABLE IF NOT EXISTS clients (
+      id SERIAL PRIMARY KEY,
+      full_name VARCHAR(150) NOT NULL,
+      phone VARCHAR(30) NOT NULL,
+      destination TEXT,
+      created_by INTEGER REFERENCES users(id),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+
+    CREATE TABLE IF NOT EXISTS bookings (
+      id SERIAL PRIMARY KEY,
+      client_id INTEGER NOT NULL REFERENCES clients(id),
+      hire_start DATE NOT NULL,
+      hire_end DATE NOT NULL,
+      hire_days INTEGER NOT NULL CHECK (hire_days > 0),
+      total_amount NUMERIC(14,2) NOT NULL DEFAULT 0,
+      status VARCHAR(30) NOT NULL DEFAULT 'reserved',
+      created_by INTEGER REFERENCES users(id),
+      handover_by INTEGER REFERENCES users(id),
+      handover_at TIMESTAMPTZ,
+      notes TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+
+    CREATE TABLE IF NOT EXISTS booking_items (
+      id SERIAL PRIMARY KEY,
+      booking_id INTEGER NOT NULL REFERENCES bookings(id) ON DELETE CASCADE,
+      equipment_id INTEGER NOT NULL REFERENCES equipment(id),
+      quantity INTEGER NOT NULL CHECK (quantity > 0),
+      returned_quantity INTEGER NOT NULL DEFAULT 0 CHECK (returned_quantity >= 0),
+      daily_price NUMERIC(14,2) NOT NULL,
+      line_total NUMERIC(14,2) NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS returns (
+      id SERIAL PRIMARY KEY,
+      booking_id INTEGER NOT NULL REFERENCES bookings(id),
+      booking_item_id INTEGER NOT NULL REFERENCES booking_items(id),
+      equipment_id INTEGER NOT NULL REFERENCES equipment(id),
+      quantity INTEGER NOT NULL CHECK (quantity > 0),
+      received_by INTEGER REFERENCES users(id),
+      notes TEXT,
+      returned_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+
+    CREATE TABLE IF NOT EXISTS payments (
+      id SERIAL PRIMARY KEY,
+      booking_id INTEGER NOT NULL REFERENCES bookings(id),
+      amount NUMERIC(14,2) NOT NULL CHECK (amount > 0),
+      received_by INTEGER REFERENCES users(id),
+      notes TEXT,
+      paid_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+
+    CREATE TABLE IF NOT EXISTS attendance (
+      id SERIAL PRIMARY KEY,
+      staff_id INTEGER NOT NULL REFERENCES users(id),
+      attendance_date DATE NOT NULL DEFAULT CURRENT_DATE,
+      check_in TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      UNIQUE(staff_id, attendance_date)
+    );
+
+    CREATE TABLE IF NOT EXISTS expenses (
+      id SERIAL PRIMARY KEY,
+      description TEXT NOT NULL,
+      category VARCHAR(100),
+      amount NUMERIC(14,2) NOT NULL CHECK (amount > 0),
+      expense_date DATE NOT NULL DEFAULT CURRENT_DATE,
+      recorded_by INTEGER REFERENCES users(id),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+  `);
+
+  // Add missing columns safely when an older database already exists.
+  await pool.query(`
+    ALTER TABLE users
+      ADD COLUMN IF NOT EXISTS phone VARCHAR(30),
+      ADD COLUMN IF NOT EXISTS active BOOLEAN NOT NULL DEFAULT TRUE;
+
+    ALTER TABLE equipment
+      ADD COLUMN IF NOT EXISTS active BOOLEAN NOT NULL DEFAULT TRUE;
+
+    ALTER TABLE clients
+      ADD COLUMN IF NOT EXISTS destination TEXT;
+
+    ALTER TABLE bookings
+      ADD COLUMN IF NOT EXISTS notes TEXT,
+      ADD COLUMN IF NOT EXISTS handover_by INTEGER REFERENCES users(id),
+      ADD COLUMN IF NOT EXISTS handover_at TIMESTAMPTZ;
+
+    ALTER TABLE returns
+      ADD COLUMN IF NOT EXISTS notes TEXT;
+  `);
+}
+
+// --------------------------------------------------
+// EQUIPMENT AVAILABILITY
+// --------------------------------------------------
+
+async function getEquipmentAvailability(db = pool, includeInactive = false) {
+  const result = await db.query(`
+    SELECT
+      e.id,
+      e.name,
+      e.category,
+      e.total_stock,
+      e.daily_price,
+      e.active,
+      COALESCE(SUM(
+        CASE
+          WHEN b.status IN ('reserved', 'hired')
+          THEN bi.quantity - bi.returned_quantity
+          ELSE 0
+        END
+      ), 0)::INTEGER AS committed,
+      (
+        e.total_stock - COALESCE(SUM(
+          CASE
+            WHEN b.status IN ('reserved', 'hired')
+            THEN bi.quantity - bi.returned_quantity
+            ELSE 0
+          END
+        ), 0)
+      )::INTEGER AS available
+    FROM equipment e
+    LEFT JOIN booking_items bi ON bi.equipment_id = e.id
+    LEFT JOIN bookings b ON b.id = bi.booking_id
+    ${includeInactive ? "" : "WHERE e.active = TRUE"}
+    GROUP BY e.id
+    ORDER BY e.category, e.name
+  `);
+
+  return result.rows;
+}
+
+async function getBookingTotals(bookingId, db = pool) {
+  const result = await db.query(`
+    SELECT
+      b.id,
+      b.total_amount,
+      COALESCE((
+        SELECT SUM(p.amount)
+        FROM payments p
+        WHERE p.booking_id = b.id
+      ), 0) AS paid_amount,
+      COALESCE((
+        SELECT SUM(bi.quantity - bi.returned_quantity)
+        FROM booking_items bi
+        WHERE bi.booking_id = b.id
+      ), 0) AS outstanding_equipment
+    FROM bookings b
+    WHERE b.id = $1
+  `, [bookingId]);
+
+  if (!result.rows.length) return null;
+
+  const row = result.rows[0];
+  const total = money(row.total_amount);
+  const paid = money(row.paid_amount);
+
+  return {
+    total,
+    paid,
+    balance: Math.max(0, total - paid),
+    outstandingEquipment: Number(row.outstanding_equipment)
+  };
+}
+
+// --------------------------------------------------
+// HOME AND AUTHENTICATION
+// --------------------------------------------------
+
+app.get("/", (req, res) => {
+  if (!req.session.user) return res.redirect("/login");
+
+  return req.session.user.role === "admin"
+    ? res.redirect("/admin")
+    : res.redirect("/staff");
+});
+
+app.get("/setup", asyncRoute(async (req, res) => {
+  const result = await pool.query("SELECT COUNT(*) FROM users WHERE role = 'admin'");
+
+  if (Number(result.rows[0].count) > 0) {
+    return res.redirect("/login");
+  }
+
+  res.render("setup", { error: null });
+}));
+
+app.post("/setup", asyncRoute(async (req, res) => {
+  const count = await pool.query("SELECT COUNT(*) FROM users WHERE role = 'admin'");
+
+  if (Number(count.rows[0].count) > 0) {
+    return res.redirect("/login");
+  }
+
+  const fullName = String(req.body.full_name || "").trim();
+  const username = String(req.body.username || "").trim().toLowerCase();
+  const password = String(req.body.password || "");
+  const confirmPassword = String(req.body.confirm_password || "");
+
+  if (!fullName || !username || password.length < 8) {
+    return res.render("setup", {
+      error: "Enter your name, username and a password of at least 8 characters."
+    });
+  }
+
+  if (password !== confirmPassword) {
+    return res.render("setup", {
+      error: "The passwords do not match."
+    });
+  }
+
+  const hash = await bcrypt.hash(password, 12);
+
+  try {
+    await pool.query(`
+      INSERT INTO users (full_name, username, password_hash, role)
+      VALUES ($1, $2, $3, 'admin')
+    `, [fullName, username, hash]);
+  } catch (error) {
+    if (error.code === "23505") {
+      return res.render("setup", { error: "That username is already in use." });
+    }
+    throw error;
+  }
+
+  res.redirect("/login");
+}));
+
+app.get("/login", (req, res) => {
+  if (req.session.user) {
+    return res.redirect(req.session.user.role === "admin" ? "/admin" : "/staff");
+  }
+
+  res.render("login", { error: null });
+});
+
+app.post("/login", asyncRoute(async (req, res) => {
+  const username = String(req.body.username || "").trim().toLowerCase();
+  const password = String(req.body.password || "");
+
+  const result = await pool.query(
+    "SELECT * FROM users WHERE LOWER(username) = $1 AND active = TRUE",
+    [username]
+  );
+
+  const user = result.rows[0];
+
+  if (!user || !(await bcrypt.compare(password, user.password_hash))) {
+    return res.status(401).render("login", {
+      error: "Incorrect username or password, or the account is inactive."
+    });
+  }
+
+  req.session.regenerate((error) => {
+    if (error) return res.status(500).send("Could not create your login session.");
+
+    req.session.user = {
+      id: user.id,
+      full_name: user.full_name,
+      username: user.username,
+      role: user.role
+    };
+
+    req.session.save((saveError) => {
+      if (saveError) return res.status(500).send("Could not save your login session.");
+
+      res.redirect(user.role === "admin" ? "/admin" : "/staff");
+    });
+  });
+}));
+
+app.post("/logout", requireLogin, (req, res) => {
+  req.session.destroy(() => {
+    res.clearCookie("connect.sid");
+    res.redirect("/login");
+  });
+});
+
+// --------------------------------------------------
+// ADMIN DASHBOARD
+// --------------------------------------------------
+
+app.get("/admin", requireAdmin, asyncRoute(async (req, res) => {
+  const [staff, clients, bookings, equipment, payments, expenses] = await Promise.all([
+    pool.query("SELECT COUNT(*) FROM users WHERE role = 'staff'"),
+    pool.query("SELECT COUNT(*) FROM clients"),
+    pool.query(`
+      SELECT COUNT(*) FROM bookings
+      WHERE status IN ('reserved', 'hired')
+    `),
+    pool.query("SELECT COUNT(*) FROM equipment WHERE active = TRUE"),
+    pool.query("SELECT COALESCE(SUM(amount), 0) AS total FROM payments"),
+    pool.query("SELECT COALESCE(SUM(amount), 0) AS total FROM expenses")
+  ]);
+
+  res.render("admin-dashboard", {
+    staffCount: Number(staff.rows[0].count),
+    clientCount: Number(clients.rows[0].count),
+    activeBookings: Number(bookings.rows[0].count),
+    equipmentCount: Number(equipment.rows[0].count),
+    totalPayments: money(payments.rows[0].total),
+    totalExpenses: money(expenses.rows[0].total)
+  });
+}));
+
+// --------------------------------------------------
+// ADMIN: STAFF MANAGEMENT
+// --------------------------------------------------
+
+app.get("/admin/staff", requireAdmin, asyncRoute(async (req, res) => {
+  const result = await pool.query(`
+    SELECT id, full_name, username, phone, active, created_at
+    FROM users
+    WHERE role = 'staff'
+    ORDER BY full_name
+  `);
+
+  res.render("staff-list", { staff: result.rows, error: null });
+}));
+
+app.post("/admin/staff", requireAdmin, asyncRoute(async (req, res) => {
+  const fullName = String(req.body.full_name || "").trim();
+  const username = String(req.body.username || "").trim().toLowerCase();
+  const phone = String(req.body.phone || "").trim();
+  const password = String(req.body.password || "");
+
+  if (!fullName || !username || password.length < 8) {
+    const result = await pool.query(`
+      SELECT id, full_name, username, phone, active, created_at
+      FROM users WHERE role = 'staff' ORDER BY full_name
+    `);
+
+    return res.status(400).render("staff-list", {
+      staff: result.rows,
+      error: "Enter all required details. Password must be at least 8 characters."
+    });
+  }
+
+  const hash = await bcrypt.hash(password, 12);
+
+  try {
+    await pool.query(`
+      INSERT INTO users (full_name, username, phone, password_hash, role)
+      VALUES ($1, $2, $3, $4, 'staff')
+    `, [fullName, username, phone, hash]);
+  } catch (error) {
+    if (error.code === "23505") {
+      const result = await pool.query(`
+        SELECT id, full_name, username, phone, active, created_at
+        FROM users WHERE role = 'staff' ORDER BY full_name
+      `);
+
+      return res.status(400).render("staff-list", {
+        staff: result.rows,
+        error: "That username is already registered."
+      });
+    }
+    throw error;
+  }
+
+  res.redirect("/admin/staff");
+}));
+
+app.post("/admin/staff/:id/update", requireAdmin, asyncRoute(async (req, res) => {
+  const id = Number(req.params.id);
+  const fullName = String(req.body.full_name || "").trim();
+  const username = String(req.body.username || "").trim().toLowerCase();
+  const phone = String(req.body.phone || "").trim();
+  const active = req.body.active === "on" || req.body.active === "true";
+
+  if (!Number.isInteger(id) || !fullName || !username) {
+    return res.status(400).send("Invalid staff information.");
+  }
+
+  await pool.query(`
+    UPDATE users
+    SET full_name = $1, username = $2, phone = $3, active = $4
+    WHERE id = $5 AND role = 'staff'
+  `, [fullName, username, phone, active, id]);
+
+  res.redirect("/admin/staff");
+}));
+
+app.post("/admin/staff/:id/password", requireAdmin, asyncRoute(async (req, res) => {
+  const id = Number(req.params.id);
+  const password = String(req.body.password || "");
+
+  if (!Number.isInteger(id) || password.length < 8) {
+    return res.status(400).send("Password must contain at least 8 characters.");
+  }
+
+  const hash = await bcrypt.hash(password, 12);
+
+  await pool.query(`
+    UPDATE users SET password_hash = $1
+    WHERE id = $2 AND role = 'staff'
+  `, [hash, id]);
+
+  res.redirect("/admin/staff");
+}));
+
+// --------------------------------------------------
+// ADMIN: EQUIPMENT MANAGEMENT
+// --------------------------------------------------
+
+app.get("/admin/equipment", requireAdmin, asyncRoute(async (req, res) => {
+  const equipment = await getEquipmentAvailability(pool, true);
+  res.render("equipment", { equipment, error: null });
+}));
+
+app.post("/admin/equipment", requireAdmin, asyncRoute(async (req, res) => {
+  const name = String(req.body.name || "").trim();
+  const category = String(req.body.category || "").trim();
+  const stock = Number(req.body.total_stock);
+  const price = Number(req.body.daily_price);
+
+  if (
+    !name ||
+    !category ||
+    !Number.isInteger(stock) ||
+    stock < 0 ||
+    !validNonNegativeNumber(price)
+  ) {
+    const equipment = await getEquipmentAvailability(pool, true);
+    return res.status(400).render("equipment", {
+      equipment,
+      error: "Enter a valid equipment name, category, stock and daily price."
+    });
+  }
+
+  await pool.query(`
+    INSERT INTO equipment (name, category, total_stock, daily_price)
+    VALUES ($1, $2, $3, $4)
+  `, [name, category, stock, price]);
+
+  res.redirect("/admin/equipment");
+}));
+
+app.post("/admin/equipment/:id/update", requireAdmin, asyncRoute(async (req, res) => {
+  const id = Number(req.params.id);
+  const name = String(req.body.name || "").trim();
+  const category = String(req.body.category || "").trim();
+  const stock = Number(req.body.total_stock);
+  const price = Number(req.body.daily_price);
+  const active = req.body.active === "on" || req.body.active === "true";
+
+  if (
+    !Number.isInteger(id) ||
+    !name ||
+    !category ||
+    !Number.isInteger(stock) ||
+    stock < 0 ||
+    !validNonNegativeNumber(price)
+  ) {
+    return res.status(400).send("Invalid equipment details.");
+  }
+
+  const db = await pool.connect();
+
+  try {
+    await db.query("BEGIN");
+
+    const current = await db.query(
+      "SELECT * FROM equipment WHERE id = $1 FOR UPDATE",
+      [id]
+    );
+
+    if (!current.rows.length) {
+      throw new Error("Equipment was not found.");
+    }
+
+    const committed = await db.query(`
+      SELECT COALESCE(SUM(bi.quantity - bi.returned_quantity), 0) AS committed
+      FROM booking_items bi
+      JOIN bookings b ON b.id = bi.booking_id
+      WHERE bi.equipment_id = $1
+        AND b.status IN ('reserved', 'hired')
+    `, [id]);
+
+    const committedQuantity = Number(committed.rows[0].committed);
+
+    if (stock < committedQuantity) {
+      throw new Error(
+        `Stock cannot be reduced below ${committedQuantity}, because that quantity is already booked or hired.`
+      );
+    }
+
+    if (!active && committedQuantity > 0) {
+      throw new Error(
+        "This equipment cannot be deactivated while it is booked or still out with clients."
+      );
+    }
+
+    await db.query(`
+      UPDATE equipment
+      SET name = $1,
+          category = $2,
+          total_stock = $3,
+          daily_price = $4,
+          active = $5
+      WHERE id = $6
+    `, [name, category, stock, price, active, id]);
+
+    await db.query("COMMIT");
+    res.redirect("/admin/equipment");
+  } catch (error) {
+    await db.query("ROLLBACK");
+    res.status(400).send(error.message);
+  } finally {
+    db.release();
+  }
+}));
+
+
+// --------------------------------------------------
+// STAFF DASHBOARD AND ATTENDANCE
+// --------------------------------------------------
+
+app.get("/staff", requireStaff, asyncRoute(async (req, res) => {
+  const [equipment, bookings, attendance] = await Promise.all([
+    getEquipmentAvailability(pool),
+    pool.query(`
+      SELECT
+        b.id,
+        b.hire_start,
+        b.hire_end,
+        b.hire_days,
+        b.status,
+        b.total_amount,
+        c.full_name AS client_name,
+        c.phone AS client_phone,
+        c.destination,
+        COALESCE((
+          SELECT SUM(p.amount)
+          FROM payments p
+          WHERE p.booking_id = b.id
+        ), 0) AS paid_amount,
+        COALESCE((
+          SELECT SUM(bi.quantity - bi.returned_quantity)
+          FROM booking_items bi
+          WHERE bi.booking_id = b.id
+        ), 0) AS outstanding_equipment
+      FROM bookings b
+      JOIN clients c ON c.id = b.client_id
+      WHERE b.status IN ('reserved', 'hired')
+      ORDER BY b.created_at DESC
+    `),
+    pool.query(`
+      SELECT *
+      FROM attendance
+      WHERE staff_id = $1 AND attendance_date = CURRENT_DATE
+    `, [req.session.user.id])
+  ]);
+
+  res.render("staff-dashboard", {
+    equipment,
+    bookings: bookings.rows,
+    attendance: attendance.rows[0] || null
+  });
+}));
+
+app.post("/staff/attendance", requireStaff, asyncRoute(async (req, res) => {
+  await pool.query(`
+    INSERT INTO attendance (staff_id, attendance_date)
+    VALUES ($1, CURRENT_DATE)
+    ON CONFLICT (staff_id, attendance_date) DO NOTHING
+  `, [req.session.user.id]);
+
+  res.redirect("/staff");
+}));
+
+app.get("/admin/attendance", requireAdmin, asyncRoute(async (req, res) => {
+  const result = await pool.query(`
+    SELECT
+      a.*,
+      u.full_name,
+      u.username
+    FROM attendance a
+    JOIN users u ON u.id = a.staff_id
+    ORDER BY a.attendance_date DESC, a.check_in DESC
+  `);
+
+  res.render("attendance", { attendance: result.rows });
+}));
+
+// --------------------------------------------------
+// STAFF: CREATE HIRE / BOOKING
+// --------------------------------------------------
+
+app.get("/staff/new-hire", requireStaff, asyncRoute(async (req, res) => {
+  const equipment = await getEquipmentAvailability(pool);
+
+  res.render("new-hire", {
+    equipment,
+    error: null
+  });
+}));
+
+app.post("/staff/new-hire", requireStaff, asyncRoute(async (req, res) => {
+  const clientName = String(req.body.client_name || "").trim();
+  const clientPhone = String(req.body.client_phone || "").trim();
+  const destination = String(req.body.destination || "").trim();
+  const hireStart = String(req.body.hire_start || "");
+  const hireDays = Number(req.body.hire_days);
+
+  if (
+    !clientName ||
+    !clientPhone ||
+    !destination ||
+    !validDate(hireStart) ||
+    !Number.isInteger(hireDays) ||
+    hireDays < 1 ||
+    hireDays > 365
+  ) {
+    const equipment = await getEquipmentAvailability(pool);
+    return res.status(400).render("new-hire", {
+      equipment,
+      error: "Enter valid client details, a valid start date and hire duration."
+    });
+  }
+
+  const ids = Array.isArray(req.body.equipment_id)
+    ? req.body.equipment_id
+    : req.body.equipment_id ? [req.body.equipment_id] : [];
+
+  const quantities = Array.isArray(req.body.quantity)
+    ? req.body.quantity
+    : req.body.quantity !== undefined ? [req.body.quantity] : [];
+
+  if (ids.length !== quantities.length) {
+    const equipment = await getEquipmentAvailability(pool);
+    return res.status(400).render("new-hire", {
+      equipment,
+      error: "The equipment selection is incomplete. Please try again."
+    });
+  }
+
+  const selected = new Map();
+
+  for (let i = 0; i < ids.length; i++) {
+    const id = Number(ids[i]);
+    const qty = Number(quantities[i]);
+
+    if (!Number.isInteger(id) || !Number.isInteger(qty) || qty < 0) {
+      const equipment = await getEquipmentAvailability(pool);
+      return res.status(400).render("new-hire", {
+        equipment,
+        error: "Invalid equipment quantity."
+      });
+    }
+
+    // Ignore unselected equipment instead of rejecting the whole booking.
+    if (qty === 0) continue;
+
+    selected.set(id, (selected.get(id) || 0) + qty);
+  }
+
+  if (selected.size === 0) {
+    const equipment = await getEquipmentAvailability(pool);
+    return res.status(400).render("new-hire", {
+      equipment,
+      error: "Select at least one item of equipment."
+    });
+  }
+
+  const db = await pool.connect();
+
+  try {
+    await db.query("BEGIN");
+
+    // Lock equipment rows in a consistent order to prevent two staff
+    // members from reserving the same available stock simultaneously.
+    const equipmentIds = [...selected.keys()].sort((a, b) => a - b);
+
+    const locked = await db.query(`
+      SELECT id, name, total_stock, daily_price, active
+      FROM equipment
+      WHERE id = ANY($1::INTEGER[])
+      ORDER BY id
+      FOR UPDATE
+    `, [equipmentIds]);
+
+    if (locked.rows.length !== equipmentIds.length) {
+      throw new Error("One or more selected equipment items could not be found.");
+    }
+
+    const items = [];
+    let totalAmount = 0;
+
+    for (const equipmentItem of locked.rows) {
+      if (!equipmentItem.active) {
+        throw new Error(`${equipmentItem.name} is currently inactive.`);
+      }
+
+      const quantity = selected.get(equipmentItem.id);
+
+      const committedResult = await db.query(`
+        SELECT COALESCE(SUM(bi.quantity - bi.returned_quantity), 0) AS committed
+        FROM booking_items bi
+        JOIN bookings b ON b.id = bi.booking_id
+        WHERE bi.equipment_id = $1
+          AND b.status IN ('reserved', 'hired')
+      `, [equipmentItem.id]);
+
+      const committed = Number(committedResult.rows[0].committed);
+      const available = Number(equipmentItem.total_stock) - committed;
+
+      if (quantity > available) {
+        throw new Error(
+          `Not enough ${equipmentItem.name}. Available quantity: ${available}.`
+        );
+      }
+
+      const dailyPrice = money(equipmentItem.daily_price);
+      const lineTotal = quantity * dailyPrice * hireDays;
+
+      totalAmount += lineTotal;
+
+      items.push({
+        equipment_id: equipmentItem.id,
+        quantity,
+        daily_price: dailyPrice,
+        line_total: lineTotal
+      });
+    }
+
+    const clientResult = await db.query(`
+      INSERT INTO clients (full_name, phone, destination, created_by)
+      VALUES ($1, $2, $3, $4)
+      RETURNING id
+    `, [clientName, clientPhone, destination, req.session.user.id]);
+
+    const clientId = clientResult.rows[0].id;
+    const hireEnd = addDays(hireStart, hireDays);
+
+    const bookingResult = await db.query(`
+      INSERT INTO bookings (
+        client_id,
+        hire_start,
+        hire_end,
+        hire_days,
+        total_amount,
+        status,
+        created_by
+      )
+      VALUES ($1, $2, $3, $4, $5, 'reserved', $6)
+      RETURNING id
+    `, [
+      clientId,
+      hireStart,
+      hireEnd,
+      hireDays,
+      totalAmount,
+      req.session.user.id
+    ]);
+
+    const bookingId = bookingResult.rows[0].id;
+
+    for (const item of items) {
+      await db.query(`
+        INSERT INTO booking_items (
+          booking_id,
+          equipment_id,
+          quantity,
+          daily_price,
+          line_total
+        )
+        VALUES ($1, $2, $3, $4, $5)
+      `, [
+        bookingId,
+        item.equipment_id,
+        item.quantity,
+        item.daily_price,
+        item.line_total
+      ]);
+    }
+
+    await db.query("COMMIT");
+    res.redirect("/staff");
+  } catch (error) {
+    await db.query("ROLLBACK");
+
+    const equipment = await getEquipmentAvailability(pool);
+
+    res.status(400).render("new-hire", {
+      equipment,
+      error: error.message
+    });
+  } finally {
+    db.release();
+  }
+}));
+
+// --------------------------------------------------
+// STAFF: CONFIRM EQUIPMENT HANDOVER
+// --------------------------------------------------
+
+
+
