@@ -1,0 +1,74 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Financial Reports | JOROB</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f1f5f9;font-family:Arial;color:#172033}
+header{background:#102b4e;color:white;padding:18px}
+main{max-width:1000px;margin:auto;padding:18px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:15px}
+.card{background:white;padding:20px;border-radius:10px;box-shadow:0 2px 8px #0000000b}
+.card p{color:#64748b}
+.number{font-size:23px;font-weight:bold;color:#17365d}
+.green{color:#087857}
+.orange{color:#b45309}
+.explanation{background:white;padding:20px;border-radius:10px;margin-top:20px;line-height:1.6}
+</style>
+</head>
+<body>
+<header>
+<h2>Financial Performance Reports</h2>
+<a href="/admin" style="color:white">← Admin dashboard</a>
+</header>
+<main>
+<h2>Business financial overview</h2>
+<div class="grid">
+<div class="card">
+<p>Total hire charges</p>
+<div class="number">UGX <%= Number(report.totalCharges).toLocaleString() %></div>
+</div>
+
+<div class="card">
+<p>Total cash collected</p>
+<div class="number green">UGX <%= Number(report.totalPayments).toLocaleString() %></div>
+</div>
+
+<div class="card">
+<p>Outstanding client balances</p>
+<div class="number orange">UGX <%= Number(report.outstanding).toLocaleString() %></div>
+</div>
+
+<div class="card">
+<p>Total business expenses</p>
+<div class="number">UGX <%= Number(report.totalExpenses).toLocaleString() %></div>
+</div>
+
+<div class="card">
+<p>Cash profit / loss</p>
+<div class="number <%= report.cashProfitLoss >= 0 ? 'green' : 'orange' %>">
+UGX <%= Number(report.cashProfitLoss).toLocaleString() %>
+</div>
+</div>
+
+<div class="card">
+<p>Equipment units returned</p>
+<div class="number"><%= report.returnedQuantity %></div>
+</div>
+</div>
+
+<div class="explanation">
+<h3>Understanding the figures</h3>
+<p><strong>Total hire charges:</strong> The total value of recorded hires, excluding cancelled bookings.</p>
+<p><strong>Total cash collected:</strong> Money actually received and recorded by staff.</p>
+<p><strong>Outstanding balances:</strong> Hire charges that clients have not yet paid.</p>
+<p><strong>Total expenses:</strong> Business expenses recorded by the Admin.</p>
+<p><strong>Cash profit/loss:</strong> Cash collected minus recorded business expenses.</p>
+<p><strong>Important:</strong> Cash profit/loss is a cash-flow measure. It is not necessarily the same as accounting profit because it does not account for unpaid hire charges or other accounting adjustments.</p>
+</div>
+</main>
+</body>
+</html>
