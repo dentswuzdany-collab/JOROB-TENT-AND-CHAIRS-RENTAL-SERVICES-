@@ -1,0 +1,60 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cash Payments | JOROB</title>
+<style>
+body{margin:0;background:#f1f5f9;font-family:Arial;color:#172033}
+header{background:#102b4e;color:white;padding:18px}
+main{max-width:1100px;margin:auto;padding:18px}
+.wrap{overflow-x:auto;background:white;border-radius:9px}
+table{width:100%;border-collapse:collapse}
+th,td{padding:12px;text-align:left;border-bottom:1px solid #e2e8f0;font-size:13px}
+th{background:#e8eef5}
+</style>
+</head>
+<body>
+<header>
+<h2>Cash Payment Records</h2>
+<a href="/admin" style="color:white">← Dashboard</a>
+</header>
+<main>
+<h2>All payments received</h2>
+<div class="wrap">
+<table>
+<thead>
+<tr>
+<th>Payment ID</th>
+<th>Booking</th>
+<th>Client</th>
+<th>Phone</th>
+<th>Amount</th>
+<th>Received by</th>
+<th>Payment date</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<% records.forEach(p => { %>
+<tr>
+<td><%= p.id %></td>
+<td>#<%= p.booking_id %></td>
+<td><%= p.client_name %></td>
+<td><%= p.phone %></td>
+<td><strong>UGX <%= Number(p.amount).toLocaleString() %></strong></td>
+<td><%= p.staff_name || "Not recorded" %></td>
+<td><%= new Date(p.paid_at).toLocaleString("en-UG",{timeZone:"Africa/Kampala"}) %></td>
+<td><%= p.notes || "-" %></td>
+</tr>
+<% }) %>
+<% if (!records.length) { %>
+<tr><td colspan="8">No cash payments recorded.</td></tr>
+<% } %>
+</tbody>
+</table>
+</div>
+</main>
+</body>
+</html>
