@@ -1224,10 +1224,6 @@ app.post("/staff/booking/:id/payment", requireStaff, asyncRoute(async (req, res)
 // ADMIN: CLIENT RECORDS
 // --------------------------------------------------
 
-// --------------------------------------------------
-// ADMIN: CLIENT RECORDS
-// --------------------------------------------------
-
 app.get("/admin/clients", requireAdmin, asyncRoute(async (req, res) => {
   const result = await pool.query(`
     SELECT
@@ -1280,10 +1276,7 @@ app.get("/admin/bookings", requireAdmin, asyncRoute(async (req, res) => {
 
 // --------------------------------------------------
 // ADMIN: RETURN HISTORY
-// --------------------------------------------------
-
-
--------------
+// ------------------------------------------------
 
 app.get("/admin/payments", requireAdmin, asyncRoute(async (req, res) => {
   const result = await pool.query(`
