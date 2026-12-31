@@ -1,0 +1,101 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Register Hire | JOROB</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f1f5f9;font-family:Arial;color:#172033}
+header{background:#102b4e;color:white;padding:18px}
+main{max-width:750px;margin:auto;padding:18px}
+.card{background:white;padding:20px;border-radius:10px}
+label{display:block;font-weight:bold;margin-top:14px}
+input,select,textarea{width:100%;padding:12px;margin-top:7px;border:1px solid #ccd3df;border-radius:6px}
+button{padding:13px 18px;background:#087857;color:white;border:0;border-radius:6px;margin-top:18px}
+.equipment{padding:13px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:7px;margin-top:12px}
+.total{background:#e0f2fe;padding:16px;border-radius:8px;margin-top:18px;font-size:19px;font-weight:bold}
+</style>
+</head>
+<body>
+<header>
+<h2>Register New Client Hire</h2>
+<a href="/staff" style="color:white">← Staff dashboard</a>
+</header>
+<main>
+<div class="card">
+<h2>Client information</h2>
+<form method="POST" action="/staff/new-hire">
+<label>Client full name</label>
+<input name="full_name" required>
+
+<label>Client phone number</label>
+<input name="phone" type="tel" required>
+
+<label>Where will the equipment be used?</label>
+<textarea name="destination" rows="3" required></textarea>
+
+<label>Hire starting date</label>
+<input type="date" name="hire_start" required>
+
+<label>Number of hire days</label>
+<input type="number" id="days" name="days" min="1" value="1" required>
+
+<h2>Equipment required</h2>
+<p>Select equipment and quantities below.</p>
+
+<% equipment.forEach(item => { %>
+<div class="equipment">
+<strong><%= item.name %></strong>
+<p>Available: <%= item.available %></p>
+<p>Daily price: UGX <%= Number(item.daily_price).toLocaleString() %></p>
+<label>Quantity to hire</label>
+<input
+type="number"
+class="quantity"
+name="quantity"
+min="0"
+max="<%= item.available %>"
+value="0"
+data-price="<%= item.daily_price %>"
+data-name="<%= item.name %>"
+data-equipment="<%= item.id %>"
+>
+<input type="hidden" name="equipment_id" value="<%= item.id %>">
+</div>
+<% }) %>
+
+<label>Additional notes</label>
+<textarea name="notes" rows="3"></textarea>
+
+<div class="total">
+Estimated hire charge:
+<div id="total">UGX 0</div>
+</div>
+
+<button type="submit">Register client and booking</button>
+</form>
+</div>
+</main>
+<script>
+const daysInput=document.getElementById("days");
+const quantityInputs=document.querySelectorAll(".quantity");
+const totalDisplay=document.getElementById("total");
+
+function calculate(){
+  let total=0;
+  const days=Number(daysInput.value)||0;
+  quantityInputs.forEach(input=>{
+    const qty=Number(input.value)||0;
+    const price=Number(input.dataset.price)||0;
+    total+=qty*price*days;
+  });
+  totalDisplay.textContent="UGX "+total.toLocaleString("en-US");
+}
+
+daysInput.addEventListener("input",calculate);
+quantityInputs.forEach(input=>input.addEventListener("input",calculate));
+calculate();
+</script>
+</body>
+</html>
