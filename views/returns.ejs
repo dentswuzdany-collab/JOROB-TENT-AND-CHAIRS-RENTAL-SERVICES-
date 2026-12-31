@@ -1,0 +1,60 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Return History | JOROB</title>
+<style>
+body{margin:0;background:#f1f5f9;font-family:Arial;color:#172033}
+header{background:#102b4e;color:white;padding:18px}
+main{max-width:1100px;margin:auto;padding:18px}
+.wrap{overflow-x:auto;background:white;border-radius:9px}
+table{width:100%;border-collapse:collapse}
+th,td{padding:12px;text-align:left;border-bottom:1px solid #e2e8f0;font-size:13px}
+th{background:#e8eef5}
+</style>
+</head>
+<body>
+<header>
+<h2>Equipment Return History</h2>
+<a href="/admin" style="color:white">← Dashboard</a>
+</header>
+<main>
+<h2>Confirmed returns</h2>
+<div class="wrap">
+<table>
+<thead>
+<tr>
+<th>Return ID</th>
+<th>Booking</th>
+<th>Client</th>
+<th>Equipment</th>
+<th>Quantity received</th>
+<th>Received by</th>
+<th>Date and time</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<% records.forEach(r => { %>
+<tr>
+<td><%= r.id %></td>
+<td>#<%= r.booking_id %></td>
+<td><%= r.client_name %></td>
+<td><%= r.equipment_name %></td>
+<td><%= r.quantity %></td>
+<td><%= r.staff_name || "Not recorded" %></td>
+<td><%= new Date(r.returned_at).toLocaleString("en-UG",{timeZone:"Africa/Kampala"}) %></td>
+<td><%= r.notes || "-" %></td>
+</tr>
+<% }) %>
+<% if (!records.length) { %>
+<tr><td colspan="8">No returns recorded.</td></tr>
+<% } %>
+</tbody>
+</table>
+</div>
+</main>
+</body>
+</html>
