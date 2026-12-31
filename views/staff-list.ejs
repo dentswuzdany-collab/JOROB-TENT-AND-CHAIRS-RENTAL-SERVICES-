@@ -1,0 +1,72 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Staff Management | JOROB</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f1f5f9;font-family:Arial;color:#172033}
+header{background:#102b4e;color:white;padding:18px}
+main{max-width:1100px;margin:auto;padding:18px}
+.card{background:white;padding:18px;border-radius:10px;margin-bottom:18px}
+input,select{width:100%;padding:11px;margin:7px 0 14px;border:1px solid #ccd3df;border-radius:6px}
+label{font-weight:bold;font-size:14px}
+button{padding:11px 15px;background:#17365d;color:white;border:0;border-radius:6px}
+a{color:#087857;text-decoration:none}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}
+table{width:100%;border-collapse:collapse;background:white}
+th,td{text-align:left;padding:11px;border-bottom:1px solid #e2e8f0;font-size:13px}
+.wrap{overflow-x:auto}
+</style>
+</head>
+<body>
+<header>
+<h2>JOROB | Staff Management</h2>
+<p>Administrator: <%= user.full_name %></p>
+<a href="/admin" style="color:white">← Back to dashboard</a>
+</header>
+<main>
+<h2>Register new staff member</h2>
+<div class="card">
+<form method="POST" action="/admin/staff">
+<label>Staff full name</label>
+<input name="full_name" required>
+<label>Username</label>
+<input name="username" required>
+<label>Phone number</label>
+<input name="phone">
+<label>Initial password (minimum 10 characters)</label>
+<input type="password" name="password" minlength="10" required>
+<button type="submit">Create staff account</button>
+</form>
+</div>
+
+<h2>Registered staff</h2>
+<% staff.forEach(s => { %>
+<div class="card">
+<h3><%= s.full_name %></h3>
+<p>Username: <%= s.username %></p>
+<p>Phone: <%= s.phone || "Not provided" %></p>
+<p>Status: <%= s.active ? "Active" : "Disabled" %></p>
+<form method="POST" action="/admin/staff/<%= s.id %>/update">
+<label>Full name</label>
+<input name="full_name" value="<%= s.full_name %>" required>
+<label>Username</label>
+<input name="username" value="<%= s.username %>" required>
+<label>Phone</label>
+<input name="phone" value="<%= s.phone || '' %>">
+<label>New password (leave blank to keep existing password)</label>
+<input type="password" name="password" minlength="10">
+<label>Account status</label>
+<select name="active">
+<option value="true" <%= s.active ? "selected" : "" %>>Active</option>
+<option value="false" <%= !s.active ? "selected" : "" %>>Disabled</option>
+</select>
+<button type="submit">Save staff changes</button>
+</form>
+</div>
+<% }) %>
+</main>
+</body>
+</html>
