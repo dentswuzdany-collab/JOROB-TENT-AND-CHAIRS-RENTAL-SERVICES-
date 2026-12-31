@@ -973,4 +973,395 @@ app.post("/staff/new-hire", requireStaff, asyncRoute(async (req, res) => {
 // --------------------------------------------------
 
 
+app.post("/staff/booking/:id/handover", requireStaff, asyncRoute(async (req, res) => {
+  const bookingId = Number(req.params.id);
+
+  if (!Number.isInteger(bookingId)) {
+    return res.status(400).send("Invalid booking.");
+  }
+
+  const result = await pool.query(`
+    UPDATE bookings
+    SET status = 'hired',
+        handover_by = $1,
+        handover_at = NOW()
+    WHERE id = $2
+      AND status = 'reserved'
+    RETURNING id
+  `, [req.session.user.id, bookingId]);
+
+  if (!result.rows.length) {
+    return res.status(400).send(
+      "This booking has already been handed over or is no longer available."
+    );
+  }
+
+  res.redirect("/staff");
+}));
+
+// --------------------------------------------------
+// STAFF: RECORD EQUIPMENT RETURNS
+// --------------------------------------------------
+
+
+app.get("/staff/returns/:id", requireStaff, asyncRoute(async (req, res) => {
+  const bookingId = Number(req.params.id);
+
+  const bookingResult = await pool.query(`
+    SELECT
+      b.*,
+      c.full_name AS client_name,
+      c.phone AS client_phone
+    FROM bookings b
+    JOIN clients c ON c.id = b.client_id
+    WHERE b.id = $1
+      AND b.status IN ('reserved', 'hired')
+  `, [bookingId]);
+
+  if (!bookingResult.rows.length) {
+    return res.status(404).send("Booking not found or already completed.");
+  }
+
+  const items = await pool.query(`
+    SELECT
+      bi.id,
+      bi.equipment_id,
+      bi.quantity,
+      bi.returned_quantity,
+      e.name AS equipment_name,
+      (bi.quantity - bi.returned_quantity) AS outstanding_quantity
+    FROM booking_items bi
+    JOIN equipment e ON e.id = bi.equipment_id
+    WHERE bi.booking_id = $1
+    ORDER BY e.name
+  `, [bookingId]);
+
+  res.render("return-equipment", {
+    booking: bookingResult.rows[0],
+    items: items.rows,
+    error: null
+  });
+}));
+
+app.post("/staff/returns/:id", requireStaff, asyncRoute(async (req, res) => {
+  const bookingId = Number(req.params.id);
+  const notes = String(req.body.notes || "").trim();
+
+  const ids = Array.isArray(req.body.item_id)
+    ? req.body.item_id
+    : req.body.item_id ? [req.body.item_id] : [];
+
+  const quantities = Array.isArray(req.body.return_quantity)
+    ? req.body.return_quantity
+    : req.body.return_quantity !== undefined
+      ? [req.body.return_quantity]
+      : [];
+
+  if (!Number.isInteger(bookingId) || ids.length !== quantities.length) {
+    return res.status(400).send("Invalid return details.");
+  }
+
+  const selectedReturns = [];
+
+  for (let i = 0; i < ids.length; i++) {
+    const itemId = Number(ids[i]);
+    const quantity = Number(quantities[i]);
+
+    if (!Number.isInteger(itemId) || !Number.isInteger(quantity) || quantity < 0) {
+      return res.status(400).send("Invalid return quantity.");
+    }
+
+    // A zero means that this particular item is not being returned now.
+    if (quantity === 0) continue;
+
+    selectedReturns.push({ itemId, quantity });
+  }
+
+  if (!selectedReturns.length) {
+    return res.status(400).send("Enter at least one quantity being returned.");
+  }
+
+  const db = await pool.connect();
+
+  try {
+    await db.query("BEGIN");
+
+    const bookingResult = await db.query(`
+      SELECT id, status
+      FROM bookings
+      WHERE id = $1
+      FOR UPDATE
+    `, [bookingId]);
+
+    if (
+      !bookingResult.rows.length ||
+      !["reserved", "hired"].includes(bookingResult.rows[0].status)
+    ) {
+      throw new Error("This booking cannot receive further returns.");
+    }
+
+    for (const entry of selectedReturns) {
+      const itemResult = await db.query(`
+        SELECT bi.id, bi.equipment_id, bi.quantity, bi.returned_quantity
+        FROM booking_items bi
+        WHERE bi.id = $1 AND bi.booking_id = $2
+        FOR UPDATE
+      `, [entry.itemId, bookingId]);
+
+      if (!itemResult.rows.length) {
+        throw new Error("A selected booking item could not be found.");
+      }
+
+      const item = itemResult.rows[0];
+      const outstanding = Number(item.quantity) - Number(item.returned_quantity);
+
+      if (entry.quantity > outstanding) {
+        throw new Error(
+          `You cannot return ${entry.quantity}. Only ${outstanding} item(s) remain outstanding.`
+        );
+      }
+
+      await db.query(`
+        UPDATE booking_items
+        SET returned_quantity = returned_quantity + $1
+        WHERE id = $2
+      `, [entry.quantity, item.id]);
+
+      await db.query(`
+        INSERT INTO returns (
+          booking_id,
+          booking_item_id,
+          equipment_id,
+          quantity,
+          received_by,
+          notes
+        )
+        VALUES ($1, $2, $3, $4, $5, $6)
+      `, [
+        bookingId,
+        item.id,
+        item.equipment_id,
+        entry.quantity,
+        req.session.user.id,
+        notes
+      ]);
+    }
+
+    const remainingResult = await db.query(`
+      SELECT COALESCE(SUM(quantity - returned_quantity), 0) AS remaining
+      FROM booking_items
+      WHERE booking_id = $1
+    `, [bookingId]);
+
+    const remaining = Number(remainingResult.rows[0].remaining);
+
+    // Equipment return is independent of payment.
+    // A booking is completed only when every equipment item is returned.
+    if (remaining === 0) {
+      await db.query(`
+        UPDATE bookings
+        SET status = 'completed'
+        WHERE id = $1
+      `, [bookingId]);
+    }
+
+    await db.query("COMMIT");
+    res.redirect("/staff");
+  } catch (error) {
+    await db.query("ROLLBACK");
+    res.status(400).send(error.message);
+  } finally {
+    db.release();
+  }
+}));
+
+// --------------------------------------------------
+// STAFF: RECORD CASH PAYMENTS
+// -----------------------------------------------------
+
+app.post("/staff/booking/:id/payment", requireStaff, asyncRoute(async (req, res) => {
+  const bookingId = Number(req.params.id);
+  const amount = Number(req.body.amount);
+  const notes = String(req.body.notes || "").trim();
+
+  if (!Number.isInteger(bookingId) || !validPositiveNumber(amount)) {
+    return res.status(400).send("Enter a valid payment amount.");
+  }
+
+  const db = await pool.connect();
+
+  try {
+    await db.query("BEGIN");
+
+    const totals = await getBookingTotals(bookingId, db);
+
+    if (!totals) {
+      throw new Error("Booking not found.");
+    }
+
+    if (amount > totals.balance) {
+      throw new Error(
+        `Payment is greater than the outstanding balance of UGX ${totals.balance.toLocaleString("en-UG")}.`
+      );
+    }
+
+    await db.query(`
+      INSERT INTO payments (booking_id, amount, received_by, notes)
+      VALUES ($1, $2, $3, $4)
+    `, [bookingId, amount, req.session.user.id, notes]);
+
+    await db.query("COMMIT");
+    res.redirect("/staff");
+  } catch (error) {
+    await db.query("ROLLBACK");
+    res.status(400).send(error.message);
+  } finally {
+    db.release();
+  }
+}));
+
+// --------------------------------------------------
+// ADMIN: CLIENT RECORDS
+// --------------------------------------------------
+
+// --------------------------------------------------
+// ADMIN: CLIENT RECORDS
+// --------------------------------------------------
+
+app.get("/admin/clients", requireAdmin, asyncRoute(async (req, res) => {
+  const result = await pool.query(`
+    SELECT
+      c.*,
+      u.full_name AS registered_by,
+      COUNT(b.id)::INTEGER AS booking_count
+    FROM clients c
+    LEFT JOIN users u ON u.id = c.created_by
+    LEFT JOIN bookings b ON b.client_id = c.id
+    GROUP BY c.id, u.full_name
+    ORDER BY c.created_at DESC
+  `);
+
+  res.render("clients", { clients: result.rows });
+}));
+
+// --------------------------------------------------
+// ADMIN: ALL BOOKINGS
+// --------------------------------------------------
+
+app.get("/admin/bookings", requireAdmin, asyncRoute(async (req, res) => {
+  const result = await pool.query(`
+    SELECT
+      b.*,
+      c.full_name AS client_name,
+      c.phone AS client_phone,
+      c.destination,
+      creator.full_name AS registered_by,
+      handover.full_name AS handed_over_by,
+      COALESCE((
+        SELECT SUM(p.amount)
+        FROM payments p
+        WHERE p.booking_id = b.id
+      ), 0) AS paid_amount,
+      COALESCE((
+        SELECT SUM(bi.quantity - bi.returned_quantity)
+        FROM booking_items bi
+        WHERE bi.booking_id = b.id
+      ), 0) AS outstanding_equipment
+    FROM bookings b
+    JOIN clients c ON c.id = b.client_id
+    LEFT JOIN users creator ON creator.id = b.created_by
+    LEFT JOIN users handover ON handover.id = b.handover_by
+    ORDER BY b.created_at DESC
+  `);
+
+  res.render("bookings", { bookings: result.rows });
+}));
+
+
+// --------------------------------------------------
+// ADMIN: RETURN HISTORY
+// --------------------------------------------------
+
+
+-------------
+
+app.get("/admin/payments", requireAdmin, asyncRoute(async (req, res) => {
+  const result = await pool.query(`
+    SELECT
+      p.*,
+      c.full_name AS client_name,
+      c.phone AS client_phone,
+      u.full_name AS received_by_name
+    FROM payments p
+    JOIN bookings b ON b.id = p.booking_id
+    JOIN clients c ON c.id = b.client_id
+    LEFT JOIN users u ON u.id = p.received_by
+    ORDER BY p.paid_at DESC
+  `);
+
+  res.render("payments", { payments: result.rows });
+}));
+
+// --------------------------------------------------
+// ADMIN: EXPENSES
+// --------------------------------------------------
+
+app.get("/admin/expenses", requireAdmin, asyncRoute(async (req, res) => {
+  const result = await pool.query(`
+    SELECT e.*, u.full_name AS recorded_by_name
+    FROM expenses e
+    LEFT JOIN users u ON u.id = e.recorded_by
+    ORDER BY e.expense_date DESC, e.id DESC
+  `);
+
+  const totalResult = await pool.query(
+    "SELECT COALESCE(SUM(amount), 0) AS total FROM expenses"
+  );
+
+  res.render("expenses", {
+    expenses: result.rows,
+    totalExpenses: money(totalResult.rows[0].total),
+    error: null
+  });
+}));
+
+app.post("/admin/expenses", requireAdmin, asyncRoute(async (req, res) => {
+  const description = String(req.body.description || "").trim();
+  const category = String(req.body.category || "").trim();
+  const amount = Number(req.body.amount);
+  const expenseDate = req.body.expense_date || new Date().toISOString().slice(0, 10);
+
+  if (!description || !validPositiveNumber(amount) || !validDate(expenseDate)) {
+    const result = await pool.query(`
+      SELECT e.*, u.full_name AS recorded_by_name
+      FROM expenses e
+      LEFT JOIN users u ON u.id = e.recorded_by
+      ORDER BY e.expense_date DESC, e.id DESC
+    `);
+
+    const totalResult = await pool.query(
+      "SELECT COALESCE(SUM(amount), 0) AS total FROM expenses"
+    );
+
+    return res.status(400).render("expenses", {
+      expenses: result.rows,
+      totalExpenses: money(totalResult.rows[0].total),
+      error: "Enter a description, valid amount and valid expense date."
+    });
+  }
+
+  await pool.query(`
+    INSERT INTO expenses (description, category, amount, expense_date, recorded_by)
+    VALUES ($1, $2, $3, $4, $5)
+  `, [description, category, amount, expenseDate, req.session.user.id]);
+
+  res.redirect("/admin/expenses");
+}));
+
+// --------------------------------------------------
+// ADMIN: BUSINESS REPORTS
+// --------------------------------------------------
+
+
+
 
