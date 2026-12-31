@@ -1325,6 +1325,29 @@ app.get("/admin/expenses", requireAdmin, asyncRoute(async (req, res) => {
   });
 }));
 
+// --------------------------------------------------
+// ADMIN: EXPENSES
+// --------------------------------------------------
+
+app.get("/admin/expenses", requireAdmin, asyncRoute(async (req, res) => {
+  const result = await pool.query(`
+    SELECT e.*, u.full_name AS recorded_by_name
+    FROM expenses e
+    LEFT JOIN users u ON u.id = e.recorded_by
+    ORDER BY e.expense_date DESC, e.id DESC
+  `);
+
+  const totalResult = await pool.query(
+    "SELECT COALESCE(SUM(amount), 0) AS total FROM expenses"
+  );
+
+  res.render("expenses", {
+    expenses: result.rows,
+    totalExpenses: money(totalResult.rows[0].total),
+    error: null
+  });
+}));
+
 app.post("/admin/expenses", requireAdmin, asyncRoute(async (req, res) => {
   const description = String(req.body.description || "").trim();
   const category = String(req.body.category || "").trim();
@@ -1360,7 +1383,99 @@ app.post("/admin/expenses", requireAdmin, asyncRoute(async (req, res) => {
 
 // --------------------------------------------------
 // ADMIN: BUSINESS REPORTS
+// -------------------------------------------------
+
+app.get("/admin/reports", requireAdmin, asyncRoute(async (req, res) => {
+  const [charges, payments, expenses, balances, equipment] = await Promise.all([
+    pool.query(`
+      SELECT COALESCE(SUM(total_amount), 0) AS total
+      FROM bookings
+      WHERE status <> 'cancelled'
+    `),
+    pool.query(`
+      SELECT COALESCE(SUM(amount), 0) AS total
+      FROM payments
+    `),
+    pool.query(`
+      SELECT COALESCE(SUM(amount), 0) AS total
+      FROM expenses
+    `),
+    pool.query(`
+      SELECT COALESCE(SUM(
+        GREATEST(
+          b.total_amount - COALESCE(p.paid, 0),
+          0
+        )
+      ), 0) AS total
+      FROM bookings b
+      LEFT JOIN (
+        SELECT booking_id, SUM(amount) AS paid
+        FROM payments
+        GROUP BY booking_id
+      ) p ON p.booking_id = b.id
+      WHERE b.status <> 'cancelled'
+    `),
+    getEquipmentAvailability(pool, true)
+  ]);
+
+  const totalCharges = money(charges.rows[0].total);
+  const totalPayments = money(payments.rows[0].total);
+  const totalExpenses = money(expenses.rows[0].total);
+  const outstandingBalance = money(balances.rows[0].total);
+
+  res.render("reports", {
+    totalCharges,
+    totalPayments,
+    totalExpenses,
+    outstandingBalance,
+    cashResult: totalPayments - totalExpenses,
+    equipment
+  });
+}));
+
 // --------------------------------------------------
+// ERROR HANDLING
+// --------------------------------------------------
+
+app.use((req, res) => {
+  res.status(404).send("The page you requested could not be found.");
+});
+
+app.use((error, req, res, next) => {
+  console.error("Application error:", error);
+
+  if (res.headersSent) {
+    return next(error);
+  }
+
+  res.status(500).send(
+    process.env.NODE_ENV === "production"
+      ? "An unexpected error occurred. Please try again."
+      : `Application error: ${error.message}`
+  );
+});
+
+// --------------------------------------------------
+// START APPLICATION
+// --------------------------------------------------
+
+async function startServer() {
+  try {
+    await pool.query("SELECT NOW()");
+    await initializeDatabase();
+
+    app.listen(PORT, () => {
+      console.log(`JOROB TENT AND CHAIRS SERVICES system running on port ${PORT}`);
+    });
+  } catch (error) {
+    console.error("Could not start application:", error);
+    process.exit(1);
+  }
+}
+
+startServer();
+
+
 
 
 
