@@ -817,15 +817,13 @@ app.post("/admin/attendance/:id/update", requireAdmin, asyncRoute(async (req, re
   const id = Number(req.params.id);
   const name = String(req.body.staff_name || "").trim();
   const phone = String(req.body.staff_phone || "").trim();
-  const checkIn = String(req.body.check_in || "");
-  if (!Number.isInteger(id) || !name || !phone || !checkIn || Number.isNaN(Date.parse(checkIn))) {
-    return res.status(400).send("Enter valid attendance details.");
+  if (!Number.isInteger(id) || !name || !phone) {
+    return res.status(400).send("Enter valid staff name and phone details.");
   }
-  const result = await pool.query(`
-    UPDATE attendance SET staff_name = $1, staff_phone = $2, check_in = $3,
-      attendance_date = ($3::timestamptz AT TIME ZONE 'Africa/Kampala')::date
-    WHERE id = $4 RETURNING id
-  `, [name, phone, checkIn, id]);
+  const result = await pool.query(
+    "UPDATE attendance SET staff_name = $1, staff_phone = $2 WHERE id = $3 RETURNING id",
+    [name, phone, id]
+  );
   if (!result.rows.length) return res.status(404).send("Attendance record not found.");
   res.redirect("/admin/attendance");
 }));
