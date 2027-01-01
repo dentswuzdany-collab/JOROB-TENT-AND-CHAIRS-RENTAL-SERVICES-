@@ -232,6 +232,9 @@ async function initializeDatabase() {
       booking_id INTEGER NOT NULL REFERENCES bookings(id),
       amount NUMERIC(14,2) NOT NULL CHECK (amount > 0),
       received_by INTEGER REFERENCES users(id),
+      received_by_name VARCHAR(150),
+      received_by_phone VARCHAR(30),
+      payment_method VARCHAR(30) NOT NULL DEFAULT 'cash',
       notes TEXT,
       paid_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
@@ -288,6 +291,11 @@ async function initializeDatabase() {
       ADD COLUMN IF NOT EXISTS notes TEXT,
       ADD COLUMN IF NOT EXISTS received_by_name VARCHAR(150),
       ADD COLUMN IF NOT EXISTS received_by_phone VARCHAR(30);
+
+    ALTER TABLE payments
+      ADD COLUMN IF NOT EXISTS received_by_name VARCHAR(150),
+      ADD COLUMN IF NOT EXISTS received_by_phone VARCHAR(30),
+      ADD COLUMN IF NOT EXISTS payment_method VARCHAR(30) NOT NULL DEFAULT 'cash';
   `);
 }
 
@@ -1195,10 +1203,17 @@ app.post("/staff/booking/:id/payment", asyncRoute(async (req, res) => {
       );
     }
 
+    const staffName = String(req.body.staff_name || "").trim();
+    const staffPhone = String(req.body.staff_phone || "").trim();
+    if (!staffName || !staffPhone) throw new Error("Enter the staff member's name and phone number.");
+
     await db.query(`
-      INSERT INTO payments (booking_id, amount, received_by, notes)
-      VALUES ($1, $2, $3, $4)
-    `, [bookingId, amount, req.session.user ? req.session.user.id : null, notes]);
+      INSERT INTO payments (
+        booking_id, amount, received_by, received_by_name,
+        received_by_phone, payment_method, notes
+      )
+      VALUES ($1, $2, $3, $4, $5, 'cash', $6)
+    `, [bookingId, amount, req.session.user ? req.session.user.id : null, staffName, staffPhone, notes]);
 
     await db.query("COMMIT");
     res.redirect("/staff");
@@ -1351,6 +1366,32 @@ app.get("/admin/bookings", requireAdmin, asyncRoute(async (req, res) => {
 }));
 
 
+app.post("/admin/bookings/:id/update", requireAdmin, asyncRoute(async (req, res) => {
+  const id = Number(req.params.id);
+  const status = String(req.body.status || "");
+  const hireStart = String(req.body.hire_start || "");
+  const hireDays = Number(req.body.hire_days);
+  const notes = String(req.body.notes || "").trim();
+  if (!Number.isInteger(id) || !["reserved", "hired", "completed", "cancelled"].includes(status) || !validDate(hireStart) || !Number.isInteger(hireDays) || hireDays < 1 || hireDays > 365) {
+    return res.status(400).send("Invalid booking details.");
+  }
+  const result = await pool.query(`
+    UPDATE bookings SET status = $1, hire_start = $2, hire_end = $3, hire_days = $4, notes = $5
+    WHERE id = $6 RETURNING id
+  `, [status, hireStart, addDays(hireStart, hireDays), hireDays, notes, id]);
+  if (!result.rows.length) return res.status(404).send("Booking not found.");
+  res.redirect("/admin/bookings");
+}));
+
+app.post("/admin/bookings/:id/delete", requireAdmin, asyncRoute(async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id)) return res.status(400).send("Invalid booking ID.");
+  // Preserve financial and equipment history; cancellation releases committed stock.
+  const result = await pool.query("UPDATE bookings SET status = 'cancelled' WHERE id = $1 AND status <> 'completed' RETURNING id", [id]);
+  if (!result.rows.length) return res.status(409).send("Completed bookings cannot be cancelled.");
+  res.redirect("/admin/bookings");
+}));
+
 // --------------------------------------------------
 // ADMIN: RETURN HISTORY
 // --------------------------------------------------
@@ -1378,7 +1419,8 @@ app.get("/admin/payments", requireAdmin, asyncRoute(async (req, res) => {
       p.*,
       c.full_name AS client_name,
       c.phone AS client_phone,
-      u.full_name AS received_by_name
+      COALESCE(p.received_by_name, u.full_name) AS received_by_name,
+      p.received_by_phone
     FROM payments p
     JOIN bookings b ON b.id = p.booking_id
     JOIN clients c ON c.id = b.client_id
@@ -1387,6 +1429,24 @@ app.get("/admin/payments", requireAdmin, asyncRoute(async (req, res) => {
   `);
 
   res.render("payments", { records: result.rows.map(p => ({...p, phone:p.client_phone, staff_name:p.received_by_name})) });
+}));
+
+
+app.post("/admin/payments/:id/update", requireAdmin, asyncRoute(async (req, res) => {
+  const id = Number(req.params.id);
+  const amount = Number(req.body.amount);
+  const notes = String(req.body.notes || "").trim();
+  if (!Number.isInteger(id) || !validPositiveNumber(amount)) return res.status(400).send("Enter a valid payment amount.");
+  const result = await pool.query("UPDATE payments SET amount = $1, notes = $2 WHERE id = $3 RETURNING id", [amount, notes, id]);
+  if (!result.rows.length) return res.status(404).send("Payment record not found.");
+  res.redirect("/admin/payments");
+}));
+
+app.post("/admin/payments/:id/delete", requireAdmin, asyncRoute(async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id)) return res.status(400).send("Invalid payment ID.");
+  await pool.query("DELETE FROM payments WHERE id = $1", [id]);
+  res.redirect("/admin/payments");
 }));
 
 // --------------------------------------------------
