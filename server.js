@@ -272,7 +272,9 @@ async function initializeDatabase() {
       ADD COLUMN IF NOT EXISTS handover_at TIMESTAMPTZ;
 
     ALTER TABLE returns
-      ADD COLUMN IF NOT EXISTS notes TEXT;
+      ADD COLUMN IF NOT EXISTS notes TEXT,
+      ADD COLUMN IF NOT EXISTS received_by_name VARCHAR(150),
+      ADD COLUMN IF NOT EXISTS received_by_phone VARCHAR(30);
   `);
 }
 
@@ -1087,124 +1089,79 @@ app.get("/staff/returns/:id", requireStaff, asyncRoute(async (req, res) => {
 
 app.post("/staff/returns/:id", requireStaff, asyncRoute(async (req, res) => {
   const bookingId = Number(req.params.id);
+  const staffName = String(req.body.staff_name || "").trim();
+  const staffPhone = String(req.body.staff_phone || "").trim();
   const notes = String(req.body.notes || "").trim();
+  const ids = Array.isArray(req.body.return_item_id)
+    ? req.body.return_item_id
+    : req.body.return_item_id ? [req.body.return_item_id] : [];
 
-  const ids = Array.isArray(req.body.item_id)
-    ? req.body.item_id
-    : req.body.item_id ? [req.body.item_id] : [];
-
-  const quantities = Array.isArray(req.body.return_quantity)
-    ? req.body.return_quantity
-    : req.body.return_quantity !== undefined
-      ? [req.body.return_quantity]
-      : [];
-
-  if (!Number.isInteger(bookingId) || ids.length !== quantities.length) {
-    return res.status(400).send("Invalid return details.");
+  if (!Number.isInteger(bookingId) || !staffName || !staffPhone) {
+    return res.status(400).send("Enter the staff member's full name and phone number.");
   }
-
-  const selectedReturns = [];
-
-  for (let i = 0; i < ids.length; i++) {
-    const itemId = Number(ids[i]);
-    const quantity = Number(quantities[i]);
-
-    if (!Number.isInteger(itemId) || !Number.isInteger(quantity) || quantity < 0) {
-      return res.status(400).send("Invalid return quantity.");
-    }
-
-    // A zero means that this particular item is not being returned now.
-    if (quantity === 0) continue;
-
-    selectedReturns.push({ itemId, quantity });
+  if (!ids.length) {
+    return res.status(400).send("Tick at least one item that has physically been returned.");
   }
-
-  if (!selectedReturns.length) {
-    return res.status(400).send("Enter at least one quantity being returned.");
+  const selectedIds = ids.map(Number);
+  if (selectedIds.some(id => !Number.isInteger(id) || id <= 0) ||
+      new Set(selectedIds).size !== selectedIds.length) {
+    return res.status(400).send("Invalid or duplicate equipment selection.");
   }
 
   const db = await pool.connect();
-
   try {
     await db.query("BEGIN");
-
     const bookingResult = await db.query(`
-      SELECT id, status
-      FROM bookings
-      WHERE id = $1
-      FOR UPDATE
+      SELECT id, status FROM bookings WHERE id = $1 FOR UPDATE
     `, [bookingId]);
-
-    if (
-      !bookingResult.rows.length ||
-      !["reserved", "hired"].includes(bookingResult.rows[0].status)
-    ) {
+    if (!bookingResult.rows.length ||
+        !["reserved", "hired"].includes(bookingResult.rows[0].status)) {
       throw new Error("This booking cannot receive further returns.");
     }
 
-    for (const entry of selectedReturns) {
+    for (const itemId of selectedIds) {
       const itemResult = await db.query(`
-        SELECT bi.id, bi.equipment_id, bi.quantity, bi.returned_quantity
+        SELECT bi.id, bi.equipment_id, bi.quantity, bi.returned_quantity,
+               e.name AS equipment_name
         FROM booking_items bi
+        JOIN equipment e ON e.id = bi.equipment_id
         WHERE bi.id = $1 AND bi.booking_id = $2
-        FOR UPDATE
-      `, [entry.itemId, bookingId]);
-
+        FOR UPDATE OF bi
+      `, [itemId, bookingId]);
       if (!itemResult.rows.length) {
-        throw new Error("A selected booking item could not be found.");
+        throw new Error("A selected equipment item does not belong to this booking.");
       }
-
       const item = itemResult.rows[0];
       const outstanding = Number(item.quantity) - Number(item.returned_quantity);
-
-      if (entry.quantity > outstanding) {
-        throw new Error(
-          `You cannot return ${entry.quantity}. Only ${outstanding} item(s) remain outstanding.`
-        );
+      if (outstanding <= 0) {
+        throw new Error(`${item.equipment_name} has already been fully returned.`);
       }
 
+      // Ticking a line confirms that all units still outstanding for that line were received.
       await db.query(`
         UPDATE booking_items
         SET returned_quantity = returned_quantity + $1
         WHERE id = $2
-      `, [entry.quantity, item.id]);
+      `, [outstanding, item.id]);
 
       await db.query(`
         INSERT INTO returns (
-          booking_id,
-          booking_item_id,
-          equipment_id,
-          quantity,
-          received_by,
-          notes
+          booking_id, booking_item_id, equipment_id, quantity,
+          received_by, received_by_name, received_by_phone, notes, returned_at
         )
-        VALUES ($1, $2, $3, $4, $5, $6)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())
       `, [
-        bookingId,
-        item.id,
-        item.equipment_id,
-        entry.quantity,
-        req.session.user.id,
-        notes
+        bookingId, item.id, item.equipment_id, outstanding,
+        req.session.user.id, staffName, staffPhone, notes
       ]);
     }
 
     const remainingResult = await db.query(`
       SELECT COALESCE(SUM(quantity - returned_quantity), 0) AS remaining
-      FROM booking_items
-      WHERE booking_id = $1
+      FROM booking_items WHERE booking_id = $1
     `, [bookingId]);
-
-    const remaining = Number(remainingResult.rows[0].remaining);
-
-    // Equipment return is independent of payment.
-    // A booking is completed only when every equipment item is returned.
-    if (remaining === 0) {
-      await db.query(`
-        UPDATE bookings
-        SET status = 'completed'
-        WHERE id = $1
-      `, [bookingId]);
+    if (Number(remainingResult.rows[0].remaining) === 0) {
+      await db.query("UPDATE bookings SET status = 'completed' WHERE id = $1", [bookingId]);
     }
 
     await db.query("COMMIT");
@@ -1217,7 +1174,6 @@ app.post("/staff/returns/:id", requireStaff, asyncRoute(async (req, res) => {
   }
 }));
 
-// --------------------------------------------------
 // STAFF: RECORD CASH PAYMENTS
 // -----------------------------------------------------
 
