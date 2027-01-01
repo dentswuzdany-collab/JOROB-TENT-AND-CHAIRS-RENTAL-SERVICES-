@@ -1533,6 +1533,30 @@ app.post("/admin/expenses", requireAdmin, asyncRoute(async (req, res) => {
   res.redirect("/admin/expenses");
 }));
 
+app.post("/admin/expenses/:id/update", requireAdmin, asyncRoute(async (req, res) => {
+  const id = Number(req.params.id);
+  const description = String(req.body.description || "").trim();
+  const category = String(req.body.category || "").trim();
+  const amount = Number(req.body.amount);
+  const expenseDate = String(req.body.expense_date || "");
+  if (!Number.isInteger(id) || !description || !validPositiveNumber(amount) || !validDate(expenseDate)) {
+    return res.status(400).send("Enter valid expense details.");
+  }
+  const result = await pool.query(`
+    UPDATE expenses SET description = $1, category = $2, amount = $3, expense_date = $4
+    WHERE id = $5 RETURNING id
+  `, [description, category, amount, expenseDate, id]);
+  if (!result.rows.length) return res.status(404).send("Expense not found.");
+  res.redirect("/admin/expenses");
+}));
+
+app.post("/admin/expenses/:id/delete", requireAdmin, asyncRoute(async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id)) return res.status(400).send("Invalid expense ID.");
+  await pool.query("DELETE FROM expenses WHERE id = $1", [id]);
+  res.redirect("/admin/expenses");
+}));
+
 // --------------------------------------------------
 // ADMIN: BUSINESS REPORTS
 // -------------------------------------------------
