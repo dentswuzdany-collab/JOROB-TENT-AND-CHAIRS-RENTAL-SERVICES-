@@ -380,9 +380,10 @@ async function getBookingTotals(bookingId, db = pool) {
 // HOME AND AUTHENTICATION
 // --------------------------------------------------
 
-app.get("/", (req, res) => {
-  res.render("home");
-});
+app.get("/", asyncRoute(async (req, res) => {
+  const setting = await pool.query("SELECT setting_value FROM app_settings WHERE setting_key = $1", ["home_image_url"]);
+  res.render("home", { heroImage: setting.rows[0]?.setting_value || "/images/jorob-event-hero.svg" });
+}));
 
 // The Staff Desk is a public operational workspace. Administrator controls remain protected.
 app.get("/staff-login", (req, res) => res.redirect("/staff"));
@@ -793,7 +794,8 @@ app.get("/staff", asyncRoute(async (req, res) => {
       WHERE b.status IN ('reserved', 'hired')
       ORDER BY b.created_at DESC
     `),
-    pool.query("SELECT COUNT(*) FROM attendance WHERE attendance_date = CURRENT_DATE")
+    pool.query("SELECT COUNT(*) FROM attendance WHERE attendance_date = CURRENT_DATE"),
+    pool.query("SELECT setting_value FROM app_settings WHERE setting_key = $1", ["home_image_url"])
   ]);
 
   res.render("staff-dashboard", {
@@ -807,7 +809,8 @@ app.get("/staff", asyncRoute(async (req, res) => {
       paid: b.paid_amount
     })),
     checkedIn: false,
-    attendanceCount: Number(attendance.rows[0].count)
+    attendanceCount: Number(attendance.rows[0].count),
+    heroImage: heroSetting.rows[0]?.setting_value || "/images/jorob-event-hero.svg"
   });
 }));
 
