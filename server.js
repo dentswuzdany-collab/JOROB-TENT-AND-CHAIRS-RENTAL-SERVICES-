@@ -1185,6 +1185,20 @@ app.post("/staff/returns/:id", asyncRoute(async (req, res) => {
       throw new Error("This booking cannot receive further returns.");
     }
 
+    // Equipment cannot be marked as returned until at least a partial payment is recorded.
+    const paymentCheck = await db.query(`
+      SELECT b.total_amount,
+             COALESCE(SUM(p.amount), 0) AS paid_amount
+      FROM bookings b
+      LEFT JOIN payments p ON p.booking_id = b.id
+      WHERE b.id = $1
+      GROUP BY b.id, b.total_amount
+    `, [bookingId]);
+    const paidAmount = money(paymentCheck.rows[0]?.paid_amount || 0);
+    if (paidAmount <= 0) {
+      throw new Error("Return blocked: record a partial or full payment for this hire before confirming equipment return.");
+    }
+
     for (const itemId of selectedIds) {
       const itemResult = await db.query(`
         SELECT bi.id, bi.equipment_id, bi.quantity, bi.returned_quantity,
