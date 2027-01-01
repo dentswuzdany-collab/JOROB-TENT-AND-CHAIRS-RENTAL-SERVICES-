@@ -936,9 +936,10 @@ app.post("/staff/new-hire", requireStaff, asyncRoute(async (req, res) => {
         hire_days,
         total_amount,
         status,
-        created_by
+        created_by,
+        notes
       )
-      VALUES ($1, $2, $3, $4, $5, 'reserved', $6)
+      VALUES ($1, $2, $3, $4, $5, 'reserved', $6, $7)
       RETURNING id
     `, [
       clientId,
@@ -946,7 +947,8 @@ app.post("/staff/new-hire", requireStaff, asyncRoute(async (req, res) => {
       hireEnd,
       hireDays,
       totalAmount,
-      req.session.user.id
+      req.session.user.id,
+      String(req.body.notes || "").trim()
     ]);
 
     const bookingId = bookingResult.rows[0].id;
