@@ -991,12 +991,27 @@ app.post("/staff/new-hire", asyncRoute(async (req, res) => {
     const clientId = clientResult.rows[0].id;
     const hireEnd = addDays(hireStart, hireDays);
 
-    const recordStatus = req.body.record_type === "hire" ? "hired" : "reserved";
+    const isDirectHire = req.body.record_type === "hire";
+    const recordStatus = isDirectHire ? "hired" : "reserved";
+    const signedInUserId = req.session.user ? req.session.user.id : null;
     const bookingResult = await db.query(
-      "INSERT INTO bookings (client_id, hire_start, hire_end, hire_days, total_amount, status, created_by, created_by_name, created_by_phone, handover_by, handover_by_name, handover_by_phone, handover_at, notes) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,CASE WHEN $6='hired' THEN $7 ELSE NULL END,CASE WHEN $6='hired' THEN $8 ELSE NULL END,CASE WHEN $6='hired' THEN $9 ELSE NULL END,CASE WHEN $6='hired' THEN NOW() ELSE NULL END,$10) RETURNING id",
-      [clientId, hireStart, hireEnd, hireDays, totalAmount, recordStatus,
-       req.session.user ? req.session.user.id : null, staffName, staffPhone,
-       String(req.body.notes || "").trim()]
+      `INSERT INTO bookings (
+        client_id, hire_start, hire_end, hire_days, total_amount, status,
+        created_by, created_by_name, created_by_phone,
+        handover_by, handover_by_name, handover_by_phone, handover_at, notes
+      ) VALUES (
+        $1, $2, $3, $4, $5, $6, $7, $8, $9,
+        $10, $11, $12, $13, $14
+      ) RETURNING id`,
+      [
+        clientId, hireStart, hireEnd, hireDays, totalAmount, recordStatus,
+        signedInUserId, staffName, staffPhone,
+        isDirectHire ? signedInUserId : null,
+        isDirectHire ? staffName : null,
+        isDirectHire ? staffPhone : null,
+        isDirectHire ? new Date() : null,
+        String(req.body.notes || "").trim()
+      ]
     );
 
     const bookingId = bookingResult.rows[0].id;
