@@ -471,12 +471,20 @@ app.get("/admin", requireAdmin, asyncRoute(async (req, res) => {
   ]);
 
   res.render("admin-dashboard", {
-    staffCount: Number(staff.rows[0].count),
-    clientCount: Number(clients.rows[0].count),
-    activeBookings: Number(bookings.rows[0].count),
-    equipmentCount: Number(equipment.rows[0].count),
-    totalPayments: money(payments.rows[0].total),
-    totalExpenses: money(expenses.rows[0].total)
+    user: req.session.user,
+    stats: {
+      staff: Number(staff.rows[0].count),
+      clients: Number(clients.rows[0].count),
+      equipmentTypes: Number(equipment.rows[0].count),
+      stock: 0,
+      booked: Number(bookings.rows[0].count),
+      hired: 0,
+      returned: 0,
+      attendance: 0,
+      collected: money(payments.rows[0].total),
+      expenses: money(expenses.rows[0].total),
+      cashDifference: money(payments.rows[0].total) - money(expenses.rows[0].total)
+    }
   });
 }));
 
@@ -492,7 +500,7 @@ app.get("/admin/staff", requireAdmin, asyncRoute(async (req, res) => {
     ORDER BY full_name
   `);
 
-  res.render("staff-list", { staff: result.rows, error: null });
+  res.render("staff-list", { staff: result.rows, error: null, user: req.session.user });
 }));
 
 app.post("/admin/staff", requireAdmin, asyncRoute(async (req, res) => {
@@ -509,7 +517,8 @@ app.post("/admin/staff", requireAdmin, asyncRoute(async (req, res) => {
 
     return res.status(400).render("staff-list", {
       staff: result.rows,
-      error: "Enter all required details. Password must be at least 8 characters."
+      error: "Enter all required details. Password must be at least 8 characters.",
+      user: req.session.user
     });
   }
 
@@ -529,7 +538,8 @@ app.post("/admin/staff", requireAdmin, asyncRoute(async (req, res) => {
 
       return res.status(400).render("staff-list", {
         staff: result.rows,
-        error: "That username is already registered."
+        error: "That username is already registered.",
+        user: req.session.user
       });
     }
     throw error;
@@ -731,8 +741,14 @@ app.get("/staff", requireStaff, asyncRoute(async (req, res) => {
 
   res.render("staff-dashboard", {
     equipment,
-    bookings: bookings.rows,
-    attendance: attendance.rows[0] || null
+    bookings: bookings.rows.map(b => ({
+      ...b,
+      full_name: b.client_name,
+      phone: b.client_phone,
+      total_charge: b.total_amount,
+      paid: b.paid_amount
+    })),
+    checkedIn: Boolean(attendance.rows[0])
   });
 }));
 
@@ -757,7 +773,7 @@ app.get("/admin/attendance", requireAdmin, asyncRoute(async (req, res) => {
     ORDER BY a.attendance_date DESC, a.check_in DESC
   `);
 
-  res.render("attendance", { attendance: result.rows });
+  res.render("attendance", { records: result.rows.map(a => ({...a, work_date:a.attendance_date})) });
 }));
 
 // --------------------------------------------------
@@ -774,11 +790,11 @@ app.get("/staff/new-hire", requireStaff, asyncRoute(async (req, res) => {
 }));
 
 app.post("/staff/new-hire", requireStaff, asyncRoute(async (req, res) => {
-  const clientName = String(req.body.client_name || "").trim();
-  const clientPhone = String(req.body.client_phone || "").trim();
+  const clientName = String(req.body.client_name || req.body.full_name || "").trim();
+  const clientPhone = String(req.body.client_phone || req.body.phone || "").trim();
   const destination = String(req.body.destination || "").trim();
   const hireStart = String(req.body.hire_start || "");
-  const hireDays = Number(req.body.hire_days);
+  const hireDays = Number(req.body.hire_days || req.body.days);
 
   if (
     !clientName ||
@@ -1038,7 +1054,7 @@ app.get("/staff/returns/:id", requireStaff, asyncRoute(async (req, res) => {
 
   res.render("return-equipment", {
     booking: bookingResult.rows[0],
-    items: items.rows,
+    items: items.rows.map(item => ({...item, name:item.equipment_name, outstanding:item.outstanding_quantity})),
     error: null
   });
 }));
@@ -1229,7 +1245,14 @@ app.get("/admin/clients", requireAdmin, asyncRoute(async (req, res) => {
     SELECT
       c.*,
       u.full_name AS registered_by,
-      COUNT(b.id)::INTEGER AS booking_count
+      COUNT(DISTINCT b.id)::INTEGER AS booking_count,
+      COALESCE(SUM(DISTINCT b.total_amount), 0) AS total_charge,
+      COALESCE((
+        SELECT SUM(p.amount)
+        FROM payments p
+        JOIN bookings pb ON pb.id = p.booking_id
+        WHERE pb.client_id = c.id
+      ), 0) AS total_paid
     FROM clients c
     LEFT JOIN users u ON u.id = c.created_by
     LEFT JOIN bookings b ON b.client_id = c.id
@@ -1292,30 +1315,7 @@ app.get("/admin/payments", requireAdmin, asyncRoute(async (req, res) => {
     ORDER BY p.paid_at DESC
   `);
 
-  res.render("payments", { payments: result.rows });
-}));
-
-// --------------------------------------------------
-// ADMIN: EXPENSES
-// --------------------------------------------------
-
-app.get("/admin/expenses", requireAdmin, asyncRoute(async (req, res) => {
-  const result = await pool.query(`
-    SELECT e.*, u.full_name AS recorded_by_name
-    FROM expenses e
-    LEFT JOIN users u ON u.id = e.recorded_by
-    ORDER BY e.expense_date DESC, e.id DESC
-  `);
-
-  const totalResult = await pool.query(
-    "SELECT COALESCE(SUM(amount), 0) AS total FROM expenses"
-  );
-
-  res.render("expenses", {
-    expenses: result.rows,
-    totalExpenses: money(totalResult.rows[0].total),
-    error: null
-  });
+  res.render("payments", { records: result.rows.map(p => ({...p, phone:p.client_phone, staff_name:p.received_by_name})) });
 }));
 
 // --------------------------------------------------
@@ -1417,11 +1417,14 @@ app.get("/admin/reports", requireAdmin, asyncRoute(async (req, res) => {
   const outstandingBalance = money(balances.rows[0].total);
 
   res.render("reports", {
-    totalCharges,
-    totalPayments,
-    totalExpenses,
-    outstandingBalance,
-    cashResult: totalPayments - totalExpenses,
+    report: {
+      totalCharges,
+      totalPayments,
+      totalExpenses,
+      outstanding: outstandingBalance,
+      cashProfitLoss: totalPayments - totalExpenses,
+      returnedQuantity: 0
+    },
     equipment
   });
 }));
