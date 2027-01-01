@@ -661,6 +661,22 @@ app.post("/admin/equipment", requireAdmin, asyncRoute(async (req, res) => {
   res.redirect("/admin/equipment");
 }));
 
+app.post("/admin/equipment/:id/delete", requireAdmin, asyncRoute(async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id)) return res.status(400).send("Invalid equipment ID.");
+  const committed = await pool.query(`
+    SELECT COALESCE(SUM(bi.quantity - bi.returned_quantity), 0) AS quantity
+    FROM booking_items bi JOIN bookings b ON b.id = bi.booking_id
+    WHERE bi.equipment_id = $1 AND b.status IN ('reserved', 'hired')
+  `, [id]);
+  if (Number(committed.rows[0].quantity) > 0) {
+    return res.status(409).send("This equipment is currently booked or hired. Receive it back or cancel the booking before archiving it.");
+  }
+  const result = await pool.query("UPDATE equipment SET active = FALSE WHERE id = $1 RETURNING id", [id]);
+  if (!result.rows.length) return res.status(404).send("Equipment not found.");
+  res.redirect("/admin/equipment");
+}));
+
 app.post("/admin/equipment/:id/update", requireAdmin, asyncRoute(async (req, res) => {
   const id = Number(req.params.id);
   const name = String(req.body.name || "").trim();
@@ -1378,6 +1394,14 @@ app.post("/admin/bookings/:id/update", requireAdmin, asyncRoute(async (req, res)
   const notes = String(req.body.notes || "").trim();
   if (!Number.isInteger(id) || !["reserved", "hired", "completed", "cancelled"].includes(status) || !validDate(hireStart) || !Number.isInteger(hireDays) || hireDays < 1 || hireDays > 365) {
     return res.status(400).send("Invalid booking details.");
+  }
+  const existing = await pool.query(`
+    SELECT COALESCE(SUM(quantity - returned_quantity), 0) AS outstanding
+    FROM booking_items WHERE booking_id = $1
+  `, [id]);
+  if (!existing.rows.length) return res.status(404).send("Booking not found.");
+  if (["completed", "cancelled"].includes(status) && Number(existing.rows[0].outstanding) > 0) {
+    return res.status(409).send("This booking still has equipment outstanding. Record the physical returns before completing or cancelling it.");
   }
   const result = await pool.query(`
     UPDATE bookings SET status = $1, hire_start = $2, hire_end = $3, hire_days = $4, notes = $5
