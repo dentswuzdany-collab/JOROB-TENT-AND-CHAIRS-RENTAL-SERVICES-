@@ -1144,7 +1144,7 @@ app.post("/staff/returns/:id", asyncRoute(async (req, res) => {
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())
       `, [
         bookingId, item.id, item.equipment_id, outstanding,
-        req.session.user.id, staffName, staffPhone, notes
+        req.session.user ? req.session.user.id : null, staffName, staffPhone, notes
       ]);
     }
 
