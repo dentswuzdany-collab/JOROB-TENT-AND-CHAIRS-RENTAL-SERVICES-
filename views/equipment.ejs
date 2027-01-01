@@ -22,6 +22,7 @@ label{font-weight:bold;font-size:14px}
 </header>
 <main>
 <h2>Add equipment</h2>
+<% if (error) { %><p style="background:#fee2e2;color:#991b1b;padding:12px;border-radius:7px"><%= error %></p><% } %>
 <div class="card">
 <form method="POST" action="/admin/equipment">
 <label>Equipment name</label>
@@ -50,6 +51,8 @@ label{font-weight:bold;font-size:14px}
 <form method="POST" action="/admin/equipment/<%= item.id %>/update">
 <label>Equipment name</label>
 <input name="name" value="<%= item.name %>" required>
+<label>Category</label>
+<select name="category"><option value="chair" <%= item.category === "chair" ? "selected" : "" %>>Chair</option><option value="tent" <%= item.category === "tent" ? "selected" : "" %>>Tent</option></select>
 <label>Total physical stock</label>
 <input type="number" name="total_stock" min="0" value="<%= item.total_stock %>" required>
 <label>Daily price (UGX)</label>
