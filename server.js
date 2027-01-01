@@ -345,11 +345,18 @@ async function getBookingTotals(bookingId, db = pool) {
 // --------------------------------------------------
 
 app.get("/", (req, res) => {
-  if (!req.session.user) return res.redirect("/login");
+  if (req.session.user) {
+    return res.redirect(req.session.user.role === "admin" ? "/admin" : "/staff");
+  }
+  res.render("home");
+});
 
-  return req.session.user.role === "admin"
-    ? res.redirect("/admin")
-    : res.redirect("/staff");
+// Dedicated staff entry point. Staff use their own accounts created by an administrator.
+app.get("/staff-login", (req, res) => {
+  if (req.session.user) {
+    return res.redirect(req.session.user.role === "staff" ? "/staff" : "/admin");
+  }
+  res.render("login", { error: null });
 });
 
 app.get("/setup", asyncRoute(async (req, res) => {
@@ -458,7 +465,7 @@ app.post("/logout", requireLogin, (req, res) => {
 // --------------------------------------------------
 
 app.get("/admin", requireAdmin, asyncRoute(async (req, res) => {
-  const [staff, clients, bookings, equipment, stock, hired, returned, attendance, payments, expenses] = await Promise.all([
+  const [staff, clients, bookings, equipment, stock, hired, returned, attendance, payments, expenses, pending, tents, chairs] = await Promise.all([
     pool.query("SELECT COUNT(*) FROM users WHERE role = 'staff'"),
     pool.query("SELECT COUNT(*) FROM clients"),
     pool.query("SELECT COUNT(*) FROM bookings WHERE status IN ('reserved', 'hired')"),
@@ -468,7 +475,10 @@ app.get("/admin", requireAdmin, asyncRoute(async (req, res) => {
     pool.query("SELECT COALESCE(SUM(quantity), 0) AS total FROM returns"),
     pool.query("SELECT COUNT(*) FROM attendance WHERE attendance_date = CURRENT_DATE"),
     pool.query("SELECT COALESCE(SUM(amount), 0) AS total FROM payments"),
-    pool.query("SELECT COALESCE(SUM(amount), 0) AS total FROM expenses")
+    pool.query("SELECT COALESCE(SUM(amount), 0) AS total FROM expenses"),
+    pool.query("SELECT COUNT(*) FROM bookings WHERE status = 'reserved'"),
+    pool.query("SELECT COALESCE(SUM(total_stock), 0) AS total FROM equipment WHERE active = TRUE AND LOWER(category) = 'tent'"),
+    pool.query("SELECT COALESCE(SUM(total_stock), 0) AS total FROM equipment WHERE active = TRUE AND LOWER(category) = 'chair'")
   ]);
 
   res.render("admin-dashboard", {
@@ -478,6 +488,9 @@ app.get("/admin", requireAdmin, asyncRoute(async (req, res) => {
       clients: Number(clients.rows[0].count),
       equipmentTypes: Number(equipment.rows[0].count),
       stock: Number(stock.rows[0].total),
+      pending: Number(pending.rows[0].count),
+      tents: Number(tents.rows[0].total),
+      chairs: Number(chairs.rows[0].total),
       booked: Number(bookings.rows[0].count),
       hired: Number(hired.rows[0].count),
       returned: Number(returned.rows[0].total),
@@ -1238,6 +1251,53 @@ app.post("/staff/booking/:id/payment", requireStaff, asyncRoute(async (req, res)
   } finally {
     db.release();
   }
+}));
+
+
+// --------------------------------------------------
+// ADMIN: PENDING BOOKINGS
+// --------------------------------------------------
+
+app.get("/admin/pending", requireAdmin, asyncRoute(async (req, res) => {
+  const result = await pool.query(`
+    SELECT b.id, b.hire_start, b.hire_end, b.hire_days, b.total_amount, b.notes,
+           c.full_name AS client_name, c.phone AS client_phone, c.destination,
+           COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.booking_id = b.id), 0) AS paid_amount,
+           COALESCE((SELECT SUM(bi.quantity - bi.returned_quantity)
+                     FROM booking_items bi WHERE bi.booking_id = b.id), 0) AS outstanding_equipment
+    FROM bookings b
+    JOIN clients c ON c.id = b.client_id
+    WHERE b.status = 'reserved'
+    ORDER BY b.created_at ASC
+  `);
+  res.render("pending", { bookings: result.rows });
+}));
+
+app.post("/admin/pending/:id/action", requireAdmin, asyncRoute(async (req, res) => {
+  const bookingId = Number(req.params.id);
+  const action = String(req.body.action || "");
+  if (!Number.isInteger(bookingId) || !["approve", "cancel"].includes(action)) {
+    return res.status(400).send("Invalid pending booking action.");
+  }
+
+  if (action === "approve") {
+    const result = await pool.query(`
+      UPDATE bookings
+      SET status = 'hired', handover_by = $1, handover_at = NOW()
+      WHERE id = $2 AND status = 'reserved'
+      RETURNING id
+    `, [req.session.user.id, bookingId]);
+    if (!result.rows.length) return res.status(409).send("This booking is no longer pending.");
+  } else {
+    const result = await pool.query(`
+      UPDATE bookings SET status = 'cancelled'
+      WHERE id = $1 AND status = 'reserved'
+      RETURNING id
+    `, [bookingId]);
+    if (!result.rows.length) return res.status(409).send("Only pending bookings can be cancelled.");
+  }
+
+  res.redirect("/admin/pending");
 }));
 
 // --------------------------------------------------
