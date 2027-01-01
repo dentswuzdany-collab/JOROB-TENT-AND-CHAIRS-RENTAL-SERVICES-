@@ -1,0 +1,10 @@
+{
+  "appId": "ug.co.jorob.rentals",
+  "appName": "JOROB Rentals",
+  "webDir": "www",
+  "server": {
+    "url": "https://jorob-tent-and-chairs-rental-services.onrender.com",
+    "cleartext": false,
+    "androidScheme": "https"
+  }
+}
