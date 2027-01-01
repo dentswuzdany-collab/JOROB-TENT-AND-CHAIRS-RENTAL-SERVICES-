@@ -1423,15 +1423,14 @@ app.post("/admin/bookings/:id/update", requireAdmin, asyncRoute(async (req, res)
   const db = await pool.connect();
   try {
     await db.query("BEGIN");
-    const existing = await db.query(`
-      SELECT b.status, COALESCE(SUM(bi.quantity - bi.returned_quantity), 0) AS outstanding
-      FROM bookings b LEFT JOIN booking_items bi ON bi.booking_id = b.id
-      WHERE b.id = $1 GROUP BY b.id
-      FOR UPDATE OF b
-    `, [id]);
+    const existing = await db.query("SELECT status FROM bookings WHERE id = $1 FOR UPDATE", [id]);
     if (!existing.rows.length) throw new Error("Booking not found.");
     const oldStatus = existing.rows[0].status;
-    const outstanding = Number(existing.rows[0].outstanding);
+    const outstandingResult = await db.query(
+      "SELECT COALESCE(SUM(quantity - returned_quantity), 0) AS outstanding FROM booking_items WHERE booking_id = $1",
+      [id]
+    );
+    const outstanding = Number(outstandingResult.rows[0].outstanding);
     if (status === "completed" && outstanding > 0) throw new Error("Receive all equipment before completing this booking.");
     if (status === "cancelled" && oldStatus === "hired" && outstanding > 0) throw new Error("Receive all hired equipment before cancelling this booking.");
 
