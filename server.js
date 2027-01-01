@@ -198,6 +198,8 @@ async function initializeDatabase() {
       total_amount NUMERIC(14,2) NOT NULL DEFAULT 0,
       status VARCHAR(30) NOT NULL DEFAULT 'reserved',
       created_by INTEGER REFERENCES users(id),
+      created_by_name VARCHAR(150),
+      created_by_phone VARCHAR(30),
       handover_by INTEGER REFERENCES users(id),
       handover_at TIMESTAMPTZ,
       notes TEXT,
@@ -236,7 +238,9 @@ async function initializeDatabase() {
 
     CREATE TABLE IF NOT EXISTS attendance (
       id SERIAL PRIMARY KEY,
-      staff_id INTEGER NOT NULL REFERENCES users(id),
+      staff_id INTEGER REFERENCES users(id),
+      staff_name VARCHAR(150),
+      staff_phone VARCHAR(30),
       attendance_date DATE NOT NULL DEFAULT CURRENT_DATE,
       check_in TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       UNIQUE(staff_id, attendance_date)
@@ -269,7 +273,14 @@ async function initializeDatabase() {
     ALTER TABLE bookings
       ADD COLUMN IF NOT EXISTS notes TEXT,
       ADD COLUMN IF NOT EXISTS handover_by INTEGER REFERENCES users(id),
-      ADD COLUMN IF NOT EXISTS handover_at TIMESTAMPTZ;
+      ADD COLUMN IF NOT EXISTS handover_at TIMESTAMPTZ,
+      ADD COLUMN IF NOT EXISTS created_by_name VARCHAR(150),
+      ADD COLUMN IF NOT EXISTS created_by_phone VARCHAR(30);
+
+    ALTER TABLE attendance
+      ALTER COLUMN staff_id DROP NOT NULL,
+      ADD COLUMN IF NOT EXISTS staff_name VARCHAR(150),
+      ADD COLUMN IF NOT EXISTS staff_phone VARCHAR(30);
 
     ALTER TABLE returns
       ADD COLUMN IF NOT EXISTS notes TEXT,
@@ -356,19 +367,11 @@ async function getBookingTotals(bookingId, db = pool) {
 // --------------------------------------------------
 
 app.get("/", (req, res) => {
-  if (req.session.user) {
-    return res.redirect(req.session.user.role === "admin" ? "/admin" : "/staff");
-  }
   res.render("home");
 });
 
-// Dedicated staff entry point. Staff use their own accounts created by an administrator.
-app.get("/staff-login", (req, res) => {
-  if (req.session.user) {
-    return res.redirect(req.session.user.role === "staff" ? "/staff" : "/admin");
-  }
-  res.render("login", { error: null });
-});
+// The Staff Desk is a public operational workspace. Administrator controls remain protected.
+app.get("/staff-login", (req, res) => res.redirect("/staff"));
 
 app.get("/setup", asyncRoute(async (req, res) => {
   const result = await pool.query("SELECT COUNT(*) FROM users WHERE role = 'admin'");
@@ -728,44 +731,23 @@ app.post("/admin/equipment/:id/update", requireAdmin, asyncRoute(async (req, res
 // STAFF DASHBOARD AND ATTENDANCE
 // --------------------------------------------------
 
-app.get("/staff", requireStaff, asyncRoute(async (req, res) => {
+app.get("/staff", asyncRoute(async (req, res) => {
   const [equipment, bookings, attendance] = await Promise.all([
     getEquipmentAvailability(pool),
     pool.query(`
-      SELECT
-        b.id,
-        b.hire_start,
-        b.hire_end,
-        b.hire_days,
-        b.status,
-        b.total_amount,
-        c.full_name AS client_name,
-        c.phone AS client_phone,
-        c.destination,
-        COALESCE((
-          SELECT SUM(p.amount)
-          FROM payments p
-          WHERE p.booking_id = b.id
-        ), 0) AS paid_amount,
-        COALESCE((
-          SELECT SUM(bi.quantity - bi.returned_quantity)
-          FROM booking_items bi
-          WHERE bi.booking_id = b.id
-        ), 0) AS outstanding_equipment
-      FROM bookings b
-      JOIN clients c ON c.id = b.client_id
+      SELECT b.id, b.hire_start, b.hire_end, b.hire_days, b.status, b.total_amount,
+        c.full_name AS client_name, c.phone AS client_phone, c.destination,
+        COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.booking_id = b.id), 0) AS paid_amount,
+        COALESCE((SELECT SUM(bi.quantity - bi.returned_quantity) FROM booking_items bi WHERE bi.booking_id = b.id), 0) AS outstanding_equipment
+      FROM bookings b JOIN clients c ON c.id = b.client_id
       WHERE b.status IN ('reserved', 'hired')
       ORDER BY b.created_at DESC
     `),
-    pool.query(`
-      SELECT *
-      FROM attendance
-      WHERE staff_id = $1 AND attendance_date = CURRENT_DATE
-    `, [req.session.user.id])
+    pool.query("SELECT COUNT(*) FROM attendance WHERE attendance_date = CURRENT_DATE")
   ]);
 
   res.render("staff-dashboard", {
-    user: req.session.user,
+    user: req.session.user || null,
     equipment,
     bookings: bookings.rows.map(b => ({
       ...b,
@@ -774,18 +756,20 @@ app.get("/staff", requireStaff, asyncRoute(async (req, res) => {
       total_charge: b.total_amount,
       paid: b.paid_amount
     })),
-    checkedIn: Boolean(attendance.rows[0])
+    checkedIn: false,
+    attendanceCount: Number(attendance.rows[0].count)
   });
 }));
 
-app.post("/staff/attendance", requireStaff, asyncRoute(async (req, res) => {
+app.post("/staff/attendance", asyncRoute(async (req, res) => {
+  const staffName = String(req.body.staff_name || "").trim();
+  const staffPhone = String(req.body.staff_phone || "").trim();
+  if (!staffName || !staffPhone) return res.status(400).send("Enter staff full name and phone number.");
   await pool.query(`
-    INSERT INTO attendance (staff_id, attendance_date)
-    VALUES ($1, CURRENT_DATE)
-    ON CONFLICT (staff_id, attendance_date) DO NOTHING
-  `, [req.session.user.id]);
-
-  res.redirect("/staff");
+    INSERT INTO attendance (staff_id, staff_name, staff_phone, attendance_date)
+    VALUES ($1, $2, $3, CURRENT_DATE)
+  `, [req.session.user ? req.session.user.id : null, staffName, staffPhone]);
+  res.redirect("/staff?attendance=recorded");
 }));
 
 app.get("/admin/attendance", requireAdmin, asyncRoute(async (req, res) => {
@@ -806,7 +790,7 @@ app.get("/admin/attendance", requireAdmin, asyncRoute(async (req, res) => {
 // STAFF: CREATE HIRE / BOOKING
 // --------------------------------------------------
 
-app.get("/staff/new-hire", requireStaffOrAdmin, asyncRoute(async (req, res) => {
+app.get("/staff/new-hire", asyncRoute(async (req, res) => {
   const equipment = await getEquipmentAvailability(pool);
 
   res.render("new-hire", {
@@ -815,7 +799,7 @@ app.get("/staff/new-hire", requireStaffOrAdmin, asyncRoute(async (req, res) => {
   });
 }));
 
-app.post("/staff/new-hire", requireStaffOrAdmin, asyncRoute(async (req, res) => {
+app.post("/staff/new-hire", asyncRoute(async (req, res) => {
   const clientName = String(req.body.client_name || req.body.full_name || "").trim();
   const clientPhone = String(req.body.client_phone || req.body.phone || "").trim();
   const destination = String(req.body.destination || "").trim();
@@ -947,7 +931,7 @@ app.post("/staff/new-hire", requireStaffOrAdmin, asyncRoute(async (req, res) => 
       INSERT INTO clients (full_name, phone, destination, created_by)
       VALUES ($1, $2, $3, $4)
       RETURNING id
-    `, [clientName, clientPhone, destination, req.session.user.id]);
+    `, [clientName, clientPhone, destination, req.session.user ? req.session.user.id : null]);
 
     const clientId = clientResult.rows[0].id;
     const hireEnd = addDays(hireStart, hireDays);
@@ -961,9 +945,11 @@ app.post("/staff/new-hire", requireStaffOrAdmin, asyncRoute(async (req, res) => 
         total_amount,
         status,
         created_by,
+        created_by_name,
+        created_by_phone,
         notes
       )
-      VALUES ($1, $2, $3, $4, $5, 'reserved', $6, $7)
+      VALUES ($1, $2, $3, $4, $5, 'reserved', $6, $7, $8, $9)
       RETURNING id
     `, [
       clientId,
@@ -971,7 +957,9 @@ app.post("/staff/new-hire", requireStaffOrAdmin, asyncRoute(async (req, res) => 
       hireEnd,
       hireDays,
       totalAmount,
-      req.session.user.id,
+      req.session.user ? req.session.user.id : null,
+      String(req.body.staff_name || "").trim(),
+      String(req.body.staff_phone || "").trim(),
       String(req.body.notes || "").trim()
     ]);
 
@@ -1017,7 +1005,7 @@ app.post("/staff/new-hire", requireStaffOrAdmin, asyncRoute(async (req, res) => 
 // --------------------------------------------------
 
 
-app.post("/staff/booking/:id/handover", requireStaff, asyncRoute(async (req, res) => {
+app.post("/staff/booking/:id/handover", asyncRoute(async (req, res) => {
   const bookingId = Number(req.params.id);
 
   if (!Number.isInteger(bookingId)) {
@@ -1048,7 +1036,7 @@ app.post("/staff/booking/:id/handover", requireStaff, asyncRoute(async (req, res
 // --------------------------------------------------
 
 
-app.get("/staff/returns/:id", requireStaff, asyncRoute(async (req, res) => {
+app.get("/staff/returns/:id", asyncRoute(async (req, res) => {
   const bookingId = Number(req.params.id);
 
   const bookingResult = await pool.query(`
@@ -1087,7 +1075,7 @@ app.get("/staff/returns/:id", requireStaff, asyncRoute(async (req, res) => {
   });
 }));
 
-app.post("/staff/returns/:id", requireStaff, asyncRoute(async (req, res) => {
+app.post("/staff/returns/:id", asyncRoute(async (req, res) => {
   const bookingId = Number(req.params.id);
   const staffName = String(req.body.staff_name || "").trim();
   const staffPhone = String(req.body.staff_phone || "").trim();
@@ -1177,7 +1165,7 @@ app.post("/staff/returns/:id", requireStaff, asyncRoute(async (req, res) => {
 // STAFF: RECORD CASH PAYMENTS
 // -----------------------------------------------------
 
-app.post("/staff/booking/:id/payment", requireStaff, asyncRoute(async (req, res) => {
+app.post("/staff/booking/:id/payment", asyncRoute(async (req, res) => {
   const bookingId = Number(req.params.id);
   const amount = Number(req.body.amount);
   const notes = String(req.body.notes || "").trim();
@@ -1206,7 +1194,7 @@ app.post("/staff/booking/:id/payment", requireStaff, asyncRoute(async (req, res)
     await db.query(`
       INSERT INTO payments (booking_id, amount, received_by, notes)
       VALUES ($1, $2, $3, $4)
-    `, [bookingId, amount, req.session.user.id, notes]);
+    `, [bookingId, amount, req.session.user ? req.session.user.id : null, notes]);
 
     await db.query("COMMIT");
     res.redirect("/staff");
