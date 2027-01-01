@@ -139,6 +139,14 @@ function requireStaff(req, res, next) {
   next();
 }
 
+function requireStaffOrAdmin(req, res, next) {
+  if (!req.session.user) return res.redirect("/login");
+  if (!["staff", "admin"].includes(req.session.user.role)) {
+    return res.status(403).send("Access denied.");
+  }
+  next();
+}
+
 app.use((req, res, next) => {
   res.locals.currentUser = currentUser(req);
   res.locals.currency = "UGX";
@@ -255,7 +263,8 @@ async function initializeDatabase() {
       ADD COLUMN IF NOT EXISTS active BOOLEAN NOT NULL DEFAULT TRUE;
 
     ALTER TABLE clients
-      ADD COLUMN IF NOT EXISTS destination TEXT;
+      ADD COLUMN IF NOT EXISTS destination TEXT,
+      ADD COLUMN IF NOT EXISTS active BOOLEAN NOT NULL DEFAULT TRUE;
 
     ALTER TABLE bookings
       ADD COLUMN IF NOT EXISTS notes TEXT,
@@ -795,7 +804,7 @@ app.get("/admin/attendance", requireAdmin, asyncRoute(async (req, res) => {
 // STAFF: CREATE HIRE / BOOKING
 // --------------------------------------------------
 
-app.get("/staff/new-hire", requireStaff, asyncRoute(async (req, res) => {
+app.get("/staff/new-hire", requireStaffOrAdmin, asyncRoute(async (req, res) => {
   const equipment = await getEquipmentAvailability(pool);
 
   res.render("new-hire", {
@@ -804,7 +813,7 @@ app.get("/staff/new-hire", requireStaff, asyncRoute(async (req, res) => {
   });
 }));
 
-app.post("/staff/new-hire", requireStaff, asyncRoute(async (req, res) => {
+app.post("/staff/new-hire", requireStaffOrAdmin, asyncRoute(async (req, res) => {
   const clientName = String(req.body.client_name || req.body.full_name || "").trim();
   const clientPhone = String(req.body.client_phone || req.body.phone || "").trim();
   const destination = String(req.body.destination || "").trim();
@@ -1329,6 +1338,35 @@ app.get("/admin/clients", requireAdmin, asyncRoute(async (req, res) => {
   `);
 
   res.render("clients", { clients: result.rows });
+}));
+
+app.post("/admin/clients", requireAdmin, asyncRoute(async (req, res) => {
+  const fullName = String(req.body.full_name || "").trim();
+  const phone = String(req.body.phone || "").trim();
+  const destination = String(req.body.destination || "").trim();
+  if (!fullName || !phone) return res.status(400).send("Client name and phone are required.");
+  await pool.query(
+    "INSERT INTO clients (full_name, phone, destination, created_by) VALUES ($1, $2, $3, $4)",
+    [fullName, phone, destination, req.session.user.id]
+  );
+  res.redirect("/admin/clients");
+}));
+
+app.post("/admin/clients/:id/update", requireAdmin, asyncRoute(async (req, res) => {
+  const id = Number(req.params.id);
+  const fullName = String(req.body.full_name || "").trim();
+  const phone = String(req.body.phone || "").trim();
+  const destination = String(req.body.destination || "").trim();
+  const active = req.body.active === "true";
+  if (!Number.isInteger(id) || !fullName || !phone) {
+    return res.status(400).send("Valid client name and phone are required.");
+  }
+  const result = await pool.query(
+    "UPDATE clients SET full_name = $1, phone = $2, destination = $3, active = $4 WHERE id = $5 RETURNING id",
+    [fullName, phone, destination, active, id]
+  );
+  if (!result.rows.length) return res.status(404).send("Client not found.");
+  res.redirect("/admin/clients");
 }));
 
 // --------------------------------------------------
