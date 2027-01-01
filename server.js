@@ -274,6 +274,8 @@ async function initializeDatabase() {
       ADD COLUMN IF NOT EXISTS notes TEXT,
       ADD COLUMN IF NOT EXISTS handover_by INTEGER REFERENCES users(id),
       ADD COLUMN IF NOT EXISTS handover_at TIMESTAMPTZ,
+      ADD COLUMN IF NOT EXISTS handover_by_name VARCHAR(150),
+      ADD COLUMN IF NOT EXISTS handover_by_phone VARCHAR(30),
       ADD COLUMN IF NOT EXISTS created_by_name VARCHAR(150),
       ADD COLUMN IF NOT EXISTS created_by_phone VARCHAR(30);
 
@@ -1011,31 +1013,29 @@ app.post("/staff/new-hire", asyncRoute(async (req, res) => {
 
 app.post("/staff/booking/:id/handover", asyncRoute(async (req, res) => {
   const bookingId = Number(req.params.id);
-
-  if (!Number.isInteger(bookingId)) {
-    return res.status(400).send("Invalid booking.");
+  const staffName = String(req.body.staff_name || "").trim();
+  const staffPhone = String(req.body.staff_phone || "").trim();
+  if (!Number.isInteger(bookingId) || !staffName || !staffPhone) {
+    return res.status(400).send("Enter staff full name and phone number to confirm handover.");
   }
 
   const result = await pool.query(`
     UPDATE bookings
     SET status = 'hired',
         handover_by = $1,
+        handover_by_name = $2,
+        handover_by_phone = $3,
         handover_at = NOW()
-    WHERE id = $2
-      AND status = 'reserved'
+    WHERE id = $4 AND status = 'reserved'
     RETURNING id
-  `, [req.session.user ? req.session.user.id : null, bookingId]);
+  `, [req.session.user ? req.session.user.id : null, staffName, staffPhone, bookingId]);
 
   if (!result.rows.length) {
-    return res.status(400).send(
-      "This booking has already been handed over or is no longer available."
-    );
+    return res.status(400).send("This booking has already been handed over or is no longer available.");
   }
-
   res.redirect("/staff");
 }));
 
-// --------------------------------------------------
 // STAFF: RECORD EQUIPMENT RETURNS
 // --------------------------------------------------
 
