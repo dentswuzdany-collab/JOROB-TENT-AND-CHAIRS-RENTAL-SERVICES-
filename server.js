@@ -8,8 +8,12 @@ const { Pool } = require("pg");
 const bcrypt = require("bcryptjs");
 const helmet = require("helmet");
 const path = require("path");
+const multer = require("multer");
+const cloudinary = require("cloudinary").v2;
 
 const app = express();
+const uploadHomeImage = multer({ storage: multer.memoryStorage(), limits: { fileSize: 8 * 1024 * 1024 }, fileFilter: (req, file, cb) => cb(null, /^image\\/(jpeg|png|webp)$/.test(file.mimetype)) });
+cloudinary.config({ cloud_name: process.env.CLOUDINARY_CLOUD_NAME, api_key: process.env.CLOUDINARY_API_KEY, api_secret: process.env.CLOUDINARY_API_SECRET });
 const PORT = process.env.PORT || 3000;
 
 if (!process.env.DATABASE_URL) {
@@ -159,7 +163,7 @@ app.use((req, res, next) => {
 
 async function initializeDatabase() {
   await pool.query(`
-    CREATE TABLE IF NOT EXISTS users (
+    CREATE TABLE IF NOT EXISTS app_settings (setting_key VARCHAR(100) PRIMARY KEY, setting_value TEXT NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW());\n\n    CREATE TABLE IF NOT EXISTS users (
       id SERIAL PRIMARY KEY,
       full_name VARCHAR(150) NOT NULL,
       username VARCHAR(100) UNIQUE NOT NULL,
@@ -527,6 +531,26 @@ app.get("/admin", requireAdmin, asyncRoute(async (req, res) => {
 }));
 
 // --------------------------------------------------
+// --------------------------------------------------
+// ADMIN: WEBSITE SETTINGS / HOME PAGE IMAGE
+// --------------------------------------------------
+app.get("/admin/settings", requireAdmin, asyncRoute(async (req, res) => {
+  const result = await pool.query("SELECT setting_value FROM app_settings WHERE setting_key = $1", ["home_image_url"]);
+  res.render("settings", { homeImageUrl: result.rows[0]?.setting_value || "/images/jorob-event-hero.svg", error: null });
+}));
+app.post("/admin/settings/home-image", requireAdmin, uploadHomeImage.single("home_image"), asyncRoute(async (req, res) => {
+  if (!req.file) return res.status(400).send("Choose a JPG, PNG or WebP image smaller than 8 MB.");
+  if (!process.env.CLOUDINARY_CLOUD_NAME || !process.env.CLOUDINARY_API_KEY || !process.env.CLOUDINARY_API_SECRET) {
+    return res.status(503).send("Image upload is not configured. Add CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY and CLOUDINARY_API_SECRET in Render environment variables.");
+  }
+  const uploaded = await new Promise((resolve, reject) => {
+    const stream = cloudinary.uploader.upload_stream({ folder: "jorob/homepage", resource_type: "image", transformation: [{ width: 1800, height: 1000, crop: "limit", quality: "auto", fetch_format: "auto" }] }, (error, result) => error ? reject(error) : resolve(result));
+    stream.end(req.file.buffer);
+  });
+  await pool.query(`INSERT INTO app_settings (setting_key, setting_value, updated_at) VALUES ('home_image_url', $1, NOW()) ON CONFLICT (setting_key) DO UPDATE SET setting_value = EXCLUDED.setting_value, updated_at = NOW()`, [uploaded.secure_url]);
+  res.redirect("/admin/settings?saved=1");
+}));
+
 // ADMIN: STAFF MANAGEMENT
 // --------------------------------------------------
 
@@ -758,7 +782,7 @@ app.post("/admin/equipment/:id/update", requireAdmin, asyncRoute(async (req, res
 // --------------------------------------------------
 
 app.get("/staff", asyncRoute(async (req, res) => {
-  const [equipment, bookings, attendance] = await Promise.all([
+  const [equipment, bookings, attendance, heroSetting] = await Promise.all([
     getEquipmentAvailability(pool),
     pool.query(`
       SELECT b.id, b.hire_start, b.hire_end, b.hire_days, b.status, b.total_amount,
@@ -1390,6 +1414,16 @@ app.post("/admin/clients/:id/update", requireAdmin, asyncRoute(async (req, res) 
 }));
 
 // --------------------------------------------------
+app.post("/admin/clients/:id/delete", requireAdmin, asyncRoute(async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return res.status(400).send("Invalid client ID.");
+  const linked = await pool.query("SELECT COUNT(*) FROM bookings WHERE client_id = $1", [id]);
+  if (Number(linked.rows[0].count) > 0) return res.status(409).send("This client has booking history. Delete or retain the related bookings first; the client record has not been changed.");
+  const result = await pool.query("DELETE FROM clients WHERE id = $1 RETURNING id", [id]);
+  if (!result.rows.length) return res.status(404).send("Client not found.");
+  res.redirect("/admin/clients?deleted=1");
+}));
+
 // ADMIN: ALL BOOKINGS
 // --------------------------------------------------
 
