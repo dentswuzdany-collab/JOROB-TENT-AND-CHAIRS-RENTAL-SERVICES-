@@ -12,7 +12,7 @@ const multer = require("multer");
 const cloudinary = require("cloudinary").v2;
 
 const app = express();
-const uploadHomeImage = multer({ storage: multer.memoryStorage(), limits: { fileSize: 8 * 1024 * 1024 }, fileFilter: (req, file, cb) => cb(null, /^image\\/(jpeg|png|webp)$/.test(file.mimetype)) });
+const uploadHomeImage = multer({ storage: multer.memoryStorage(), limits: { fileSize: 8 * 1024 * 1024 }, fileFilter: (req, file, cb) => cb(null, ["image/jpeg", "image/png", "image/webp"].includes(file.mimetype)) });
 cloudinary.config({ cloud_name: process.env.CLOUDINARY_CLOUD_NAME, api_key: process.env.CLOUDINARY_API_KEY, api_secret: process.env.CLOUDINARY_API_SECRET });
 const PORT = process.env.PORT || 3000;
 
