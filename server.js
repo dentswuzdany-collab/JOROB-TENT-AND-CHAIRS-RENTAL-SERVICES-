@@ -1517,8 +1517,16 @@ app.post("/admin/payments/:id/update", requireAdmin, asyncRoute(async (req, res)
   const id = Number(req.params.id);
   const amount = Number(req.body.amount);
   const notes = String(req.body.notes || "").trim();
-  if (!Number.isInteger(id) || !validPositiveNumber(amount)) return res.status(400).send("Enter a valid payment amount.");
-  const result = await pool.query("UPDATE payments SET amount = $1, notes = $2 WHERE id = $3 RETURNING id", [amount, notes, id]);
+  const method = String(req.body.payment_method || "cash");
+  const staffName = String(req.body.staff_name || "").trim();
+  const staffPhone = String(req.body.staff_phone || "").trim();
+  if (!Number.isInteger(id) || !validPositiveNumber(amount) || !["cash", "mobile_money", "bank"].includes(method) || !staffName || !staffPhone) {
+    return res.status(400).send("Enter valid payment amount, method and staff details.");
+  }
+  const result = await pool.query(
+    "UPDATE payments SET amount = $1, notes = $2, payment_method = $3, received_by_name = $4, received_by_phone = $5 WHERE id = $6 RETURNING id",
+    [amount, notes, method, staffName, staffPhone, id]
+  );
   if (!result.rows.length) return res.status(404).send("Payment record not found.");
   res.redirect("/admin/payments");
 }));
