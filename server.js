@@ -1419,8 +1419,11 @@ app.post("/admin/bookings/:id/update", requireAdmin, asyncRoute(async (req, res)
     return res.status(400).send("Invalid booking details.");
   }
   const existing = await pool.query(`
-    SELECT COALESCE(SUM(quantity - returned_quantity), 0) AS outstanding
-    FROM booking_items WHERE booking_id = $1
+    SELECT b.id, COALESCE(SUM(bi.quantity - bi.returned_quantity), 0) AS outstanding
+    FROM bookings b
+    LEFT JOIN booking_items bi ON bi.booking_id = b.id
+    WHERE b.id = $1
+    GROUP BY b.id
   `, [id]);
   if (!existing.rows.length) return res.status(404).send("Booking not found.");
   if (["completed", "cancelled"].includes(status) && Number(existing.rows[0].outstanding) > 0) {
@@ -1437,7 +1440,10 @@ app.post("/admin/bookings/:id/update", requireAdmin, asyncRoute(async (req, res)
 app.post("/admin/bookings/:id/delete", requireAdmin, asyncRoute(async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id)) return res.status(400).send("Invalid booking ID.");
-  // Preserve financial and equipment history; cancellation releases committed stock.
+  // Preserve financial and equipment history; never release stock that is still physically out.
+  const outstanding = await pool.query("SELECT COALESCE(SUM(quantity - returned_quantity), 0) AS quantity FROM booking_items WHERE booking_id = $1", [id]);
+  if (!outstanding.rows.length) return res.status(404).send("Booking not found.");
+  if (Number(outstanding.rows[0].quantity) > 0) return res.status(409).send("Record the physical return of all equipment before cancelling this booking.");
   const result = await pool.query("UPDATE bookings SET status = 'cancelled' WHERE id = $1 AND status <> 'completed' RETURNING id", [id]);
   if (!result.rows.length) return res.status(409).send("Completed bookings cannot be cancelled.");
   res.redirect("/admin/bookings");
