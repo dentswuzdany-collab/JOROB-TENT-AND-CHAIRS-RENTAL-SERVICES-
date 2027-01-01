@@ -1402,7 +1402,7 @@ app.post("/admin/expenses", requireAdmin, asyncRoute(async (req, res) => {
 // -------------------------------------------------
 
 app.get("/admin/reports", requireAdmin, asyncRoute(async (req, res) => {
-  const [charges, payments, expenses, balances, equipment] = await Promise.all([
+  const [charges, payments, expenses, balances, returned, equipment] = await Promise.all([
     pool.query(`
       SELECT COALESCE(SUM(total_amount), 0) AS total
       FROM bookings
@@ -1431,6 +1431,7 @@ app.get("/admin/reports", requireAdmin, asyncRoute(async (req, res) => {
       ) p ON p.booking_id = b.id
       WHERE b.status <> 'cancelled'
     `),
+    pool.query("SELECT COALESCE(SUM(quantity), 0) AS total FROM returns"),
     getEquipmentAvailability(pool, true)
   ]);
 
@@ -1446,7 +1447,7 @@ app.get("/admin/reports", requireAdmin, asyncRoute(async (req, res) => {
       totalExpenses,
       outstanding: outstandingBalance,
       cashProfitLoss: totalPayments - totalExpenses,
-      returnedQuantity: 0
+      returnedQuantity: Number(returned.rows[0].total)
     },
     equipment
   });
