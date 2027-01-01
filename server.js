@@ -1417,11 +1417,31 @@ app.post("/admin/clients/:id/update", requireAdmin, asyncRoute(async (req, res) 
 app.post("/admin/clients/:id/delete", requireAdmin, asyncRoute(async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id) || id <= 0) return res.status(400).send("Invalid client ID.");
-  const linked = await pool.query("SELECT COUNT(*) FROM bookings WHERE client_id = $1", [id]);
-  if (Number(linked.rows[0].count) > 0) return res.status(409).send("This client has booking history. Delete or retain the related bookings first; the client record has not been changed.");
-  const result = await pool.query("DELETE FROM clients WHERE id = $1 RETURNING id", [id]);
-  if (!result.rows.length) return res.status(404).send("Client not found.");
-  res.redirect("/admin/clients?deleted=1");
+  const db = await pool.connect();
+  try {
+    await db.query("BEGIN");
+    const client = await db.query("SELECT id FROM clients WHERE id = $1 FOR UPDATE", [id]);
+    if (!client.rows.length) {
+      await db.query("ROLLBACK");
+      return res.status(404).send("Client not found.");
+    }
+    const bookings = await db.query("SELECT id FROM bookings WHERE client_id = $1", [id]);
+    const ids = bookings.rows.map(row => row.id);
+    if (ids.length) {
+      await db.query("DELETE FROM returns WHERE booking_id = ANY($1::int[])", [ids]);
+      await db.query("DELETE FROM payments WHERE booking_id = ANY($1::int[])", [ids]);
+      await db.query("DELETE FROM booking_items WHERE booking_id = ANY($1::int[])", [ids]);
+      await db.query("DELETE FROM bookings WHERE client_id = $1", [id]);
+    }
+    await db.query("DELETE FROM clients WHERE id = $1", [id]);
+    await db.query("COMMIT");
+    res.redirect("/admin/clients?deleted=1");
+  } catch (error) {
+    await db.query("ROLLBACK");
+    throw error;
+  } finally {
+    db.release();
+  }
 }));
 
 // ADMIN: ALL BOOKINGS
