@@ -1415,37 +1415,62 @@ app.post("/admin/bookings/:id/update", requireAdmin, asyncRoute(async (req, res)
   const hireStart = String(req.body.hire_start || "");
   const hireDays = Number(req.body.hire_days);
   const notes = String(req.body.notes || "").trim();
-  if (!Number.isInteger(id) || !["reserved", "hired", "completed", "cancelled"].includes(status) || !validDate(hireStart) || !Number.isInteger(hireDays) || hireDays < 1 || hireDays > 365) {
+  if (!Number.isInteger(id) || !["reserved", "hired", "completed", "cancelled"].includes(status) ||
+      !validDate(hireStart) || !Number.isInteger(hireDays) || hireDays < 1 || hireDays > 365) {
     return res.status(400).send("Invalid booking details.");
   }
-  const existing = await pool.query(`
-    SELECT b.id, COALESCE(SUM(bi.quantity - bi.returned_quantity), 0) AS outstanding
-    FROM bookings b
-    LEFT JOIN booking_items bi ON bi.booking_id = b.id
-    WHERE b.id = $1
-    GROUP BY b.id
-  `, [id]);
-  if (!existing.rows.length) return res.status(404).send("Booking not found.");
-  if (["completed", "cancelled"].includes(status) && Number(existing.rows[0].outstanding) > 0) {
-    return res.status(409).send("This booking still has equipment outstanding. Record the physical returns before completing or cancelling it.");
+
+  const db = await pool.connect();
+  try {
+    await db.query("BEGIN");
+    const existing = await db.query(`
+      SELECT b.status, COALESCE(SUM(bi.quantity - bi.returned_quantity), 0) AS outstanding
+      FROM bookings b LEFT JOIN booking_items bi ON bi.booking_id = b.id
+      WHERE b.id = $1 GROUP BY b.id
+      FOR UPDATE OF b
+    `, [id]);
+    if (!existing.rows.length) throw new Error("Booking not found.");
+    const oldStatus = existing.rows[0].status;
+    const outstanding = Number(existing.rows[0].outstanding);
+    if (status === "completed" && outstanding > 0) throw new Error("Receive all equipment before completing this booking.");
+    if (status === "cancelled" && oldStatus === "hired" && outstanding > 0) throw new Error("Receive all hired equipment before cancelling this booking.");
+
+    await db.query(`
+      UPDATE booking_items
+      SET line_total = quantity * daily_price * $1
+      WHERE booking_id = $2
+    `, [hireDays, id]);
+    const total = await db.query("SELECT COALESCE(SUM(line_total), 0) AS amount FROM booking_items WHERE booking_id = $1", [id]);
+    await db.query(`
+      UPDATE bookings
+      SET status = $1, hire_start = $2, hire_end = $3, hire_days = $4,
+          total_amount = $5, notes = $6
+      WHERE id = $7
+    `, [status, hireStart, addDays(hireStart, hireDays), hireDays, total.rows[0].amount, notes, id]);
+    await db.query("COMMIT");
+    res.redirect("/admin/bookings");
+  } catch (error) {
+    await db.query("ROLLBACK");
+    res.status(400).send(error.message);
+  } finally {
+    db.release();
   }
-  const result = await pool.query(`
-    UPDATE bookings SET status = $1, hire_start = $2, hire_end = $3, hire_days = $4, notes = $5
-    WHERE id = $6 RETURNING id
-  `, [status, hireStart, addDays(hireStart, hireDays), hireDays, notes, id]);
-  if (!result.rows.length) return res.status(404).send("Booking not found.");
-  res.redirect("/admin/bookings");
 }));
 
 app.post("/admin/bookings/:id/delete", requireAdmin, asyncRoute(async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id)) return res.status(400).send("Invalid booking ID.");
-  // Preserve financial and equipment history; never release stock that is still physically out.
-  const outstanding = await pool.query("SELECT COALESCE(SUM(quantity - returned_quantity), 0) AS quantity FROM booking_items WHERE booking_id = $1", [id]);
-  if (!outstanding.rows.length) return res.status(404).send("Booking not found.");
-  if (Number(outstanding.rows[0].quantity) > 0) return res.status(409).send("Record the physical return of all equipment before cancelling this booking.");
-  const result = await pool.query("UPDATE bookings SET status = 'cancelled' WHERE id = $1 AND status <> 'completed' RETURNING id", [id]);
-  if (!result.rows.length) return res.status(409).send("Completed bookings cannot be cancelled.");
+  const result = await pool.query(`
+    SELECT b.status, COALESCE(SUM(bi.quantity - bi.returned_quantity), 0) AS outstanding
+    FROM bookings b LEFT JOIN booking_items bi ON bi.booking_id = b.id
+    WHERE b.id = $1 GROUP BY b.id
+  `, [id]);
+  if (!result.rows.length) return res.status(404).send("Booking not found.");
+  if (result.rows[0].status === "completed") return res.status(409).send("Completed bookings cannot be cancelled.");
+  if (result.rows[0].status === "hired" && Number(result.rows[0].outstanding) > 0) {
+    return res.status(409).send("Record all physical equipment returns before cancelling this hire.");
+  }
+  await pool.query("UPDATE bookings SET status = 'cancelled' WHERE id = $1", [id]);
   res.redirect("/admin/bookings");
 }));
 
