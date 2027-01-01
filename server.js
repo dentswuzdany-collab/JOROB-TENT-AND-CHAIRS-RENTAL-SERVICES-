@@ -803,6 +803,8 @@ app.post("/staff/new-hire", asyncRoute(async (req, res) => {
   const clientName = String(req.body.client_name || req.body.full_name || "").trim();
   const clientPhone = String(req.body.client_phone || req.body.phone || "").trim();
   const destination = String(req.body.destination || "").trim();
+  const staffName = String(req.body.staff_name || "").trim();
+  const staffPhone = String(req.body.staff_phone || "").trim();
   const hireStart = String(req.body.hire_start || "");
   const hireDays = Number(req.body.hire_days || req.body.days);
 
@@ -810,6 +812,8 @@ app.post("/staff/new-hire", asyncRoute(async (req, res) => {
     !clientName ||
     !clientPhone ||
     !destination ||
+    !staffName ||
+    !staffPhone ||
     !validDate(hireStart) ||
     !Number.isInteger(hireDays) ||
     hireDays < 1 ||
@@ -1020,7 +1024,7 @@ app.post("/staff/booking/:id/handover", asyncRoute(async (req, res) => {
     WHERE id = $2
       AND status = 'reserved'
     RETURNING id
-  `, [req.session.user.id, bookingId]);
+  `, [req.session.user ? req.session.user.id : null, bookingId]);
 
   if (!result.rows.length) {
     return res.status(400).send(
