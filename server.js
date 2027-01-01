@@ -741,6 +741,7 @@ app.get("/staff", requireStaff, asyncRoute(async (req, res) => {
   ]);
 
   res.render("staff-dashboard", {
+    user: req.session.user,
     equipment,
     bookings: bookings.rows.map(b => ({
       ...b,
@@ -1247,7 +1248,11 @@ app.get("/admin/clients", requireAdmin, asyncRoute(async (req, res) => {
       c.*,
       u.full_name AS registered_by,
       COUNT(DISTINCT b.id)::INTEGER AS booking_count,
-      COALESCE(SUM(DISTINCT b.total_amount), 0) AS total_charge,
+      COALESCE((
+        SELECT SUM(cb.total_amount)
+        FROM bookings cb
+        WHERE cb.client_id = c.id AND cb.status <> 'cancelled'
+      ), 0) AS total_charge,
       COALESCE((
         SELECT SUM(p.amount)
         FROM payments p
