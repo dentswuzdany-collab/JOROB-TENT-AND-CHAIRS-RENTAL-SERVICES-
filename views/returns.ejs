@@ -31,7 +31,8 @@ th{background:#e8eef5}
 <th>Client</th>
 <th>Equipment</th>
 <th>Quantity received</th>
-<th>Received by</th>
+<th>Staff confirming return</th>
+<th>Staff phone</th>
 <th>Date and time</th>
 <th>Notes</th>
 </tr>
@@ -44,13 +45,14 @@ th{background:#e8eef5}
 <td><%= r.client_name %></td>
 <td><%= r.equipment_name %></td>
 <td><%= r.quantity %></td>
-<td><%= r.staff_name || "Not recorded" %></td>
+<td><%= r.received_by_name || r.staff_name || "Not recorded" %></td>
+<td><%= r.received_by_phone || "Not recorded" %></td>
 <td><%= new Date(r.returned_at).toLocaleString("en-UG",{timeZone:"Africa/Kampala"}) %></td>
 <td><%= r.notes || "-" %></td>
 </tr>
 <% }) %>
 <% if (!records.length) { %>
-<tr><td colspan="8">No returns recorded.</td></tr>
+<tr><td colspan="9">No returns recorded.</td></tr>
 <% } %>
 </tbody>
 </table>
