@@ -458,14 +458,15 @@ app.post("/logout", requireLogin, (req, res) => {
 // --------------------------------------------------
 
 app.get("/admin", requireAdmin, asyncRoute(async (req, res) => {
-  const [staff, clients, bookings, equipment, payments, expenses] = await Promise.all([
+  const [staff, clients, bookings, equipment, stock, hired, returned, attendance, payments, expenses] = await Promise.all([
     pool.query("SELECT COUNT(*) FROM users WHERE role = 'staff'"),
     pool.query("SELECT COUNT(*) FROM clients"),
-    pool.query(`
-      SELECT COUNT(*) FROM bookings
-      WHERE status IN ('reserved', 'hired')
-    `),
+    pool.query("SELECT COUNT(*) FROM bookings WHERE status IN ('reserved', 'hired')"),
     pool.query("SELECT COUNT(*) FROM equipment WHERE active = TRUE"),
+    pool.query("SELECT COALESCE(SUM(total_stock), 0) AS total FROM equipment WHERE active = TRUE"),
+    pool.query("SELECT COUNT(*) FROM bookings WHERE status = 'hired'"),
+    pool.query("SELECT COALESCE(SUM(quantity), 0) AS total FROM returns"),
+    pool.query("SELECT COUNT(*) FROM attendance WHERE attendance_date = CURRENT_DATE"),
     pool.query("SELECT COALESCE(SUM(amount), 0) AS total FROM payments"),
     pool.query("SELECT COALESCE(SUM(amount), 0) AS total FROM expenses")
   ]);
@@ -476,11 +477,11 @@ app.get("/admin", requireAdmin, asyncRoute(async (req, res) => {
       staff: Number(staff.rows[0].count),
       clients: Number(clients.rows[0].count),
       equipmentTypes: Number(equipment.rows[0].count),
-      stock: 0,
+      stock: Number(stock.rows[0].total),
       booked: Number(bookings.rows[0].count),
-      hired: 0,
-      returned: 0,
-      attendance: 0,
+      hired: Number(hired.rows[0].count),
+      returned: Number(returned.rows[0].total),
+      attendance: Number(attendance.rows[0].count),
       collected: money(payments.rows[0].total),
       expenses: money(expenses.rows[0].total),
       cashDifference: money(payments.rows[0].total) - money(expenses.rows[0].total)
@@ -1299,7 +1300,24 @@ app.get("/admin/bookings", requireAdmin, asyncRoute(async (req, res) => {
 
 // --------------------------------------------------
 // ADMIN: RETURN HISTORY
-// ------------------------------------------------
+// --------------------------------------------------
+
+app.get("/admin/returns", requireAdmin, asyncRoute(async (req, res) => {
+  const result = await pool.query(`
+    SELECT
+      r.*,
+      c.full_name AS client_name,
+      e.name AS equipment_name,
+      u.full_name AS staff_name
+    FROM returns r
+    JOIN bookings b ON b.id = r.booking_id
+    JOIN clients c ON c.id = b.client_id
+    JOIN equipment e ON e.id = r.equipment_id
+    LEFT JOIN users u ON u.id = r.received_by
+    ORDER BY r.returned_at DESC
+  `);
+  res.render("returns", { records: result.rows });
+}));
 
 app.get("/admin/payments", requireAdmin, asyncRoute(async (req, res) => {
   const result = await pool.query(`
