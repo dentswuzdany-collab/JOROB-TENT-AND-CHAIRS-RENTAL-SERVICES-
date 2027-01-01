@@ -800,6 +800,8 @@ app.get("/admin/attendance", requireAdmin, asyncRoute(async (req, res) => {
 // STAFF: CREATE HIRE / BOOKING
 // --------------------------------------------------
 
+app.get("/staff/new-booking", (req, res) => res.redirect("/staff/new-hire"));
+
 app.get("/staff/new-hire", asyncRoute(async (req, res) => {
   const equipment = await getEquipmentAvailability(pool);
 
@@ -1205,15 +1207,17 @@ app.post("/staff/booking/:id/payment", asyncRoute(async (req, res) => {
 
     const staffName = String(req.body.staff_name || "").trim();
     const staffPhone = String(req.body.staff_phone || "").trim();
+    const paymentMethod = String(req.body.payment_method || "cash");
     if (!staffName || !staffPhone) throw new Error("Enter the staff member's name and phone number.");
+    if (!["cash", "mobile_money", "bank"].includes(paymentMethod)) throw new Error("Select a valid payment method.");
 
     await db.query(`
       INSERT INTO payments (
         booking_id, amount, received_by, received_by_name,
         received_by_phone, payment_method, notes
       )
-      VALUES ($1, $2, $3, $4, $5, 'cash', $6)
-    `, [bookingId, amount, req.session.user ? req.session.user.id : null, staffName, staffPhone, notes]);
+      VALUES ($1, $2, $3, $4, $5, $6, $7)
+    `, [bookingId, amount, req.session.user ? req.session.user.id : null, staffName, staffPhone, paymentMethod, notes]);
 
     await db.query("COMMIT");
     res.redirect("/staff");
