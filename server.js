@@ -802,14 +802,39 @@ app.get("/admin/attendance", requireAdmin, asyncRoute(async (req, res) => {
   const result = await pool.query(`
     SELECT
       a.*,
-      u.full_name,
+      COALESCE(a.staff_name, u.full_name, 'Staff member') AS full_name,
+      COALESCE(a.staff_phone, u.phone, '') AS staff_phone,
       u.username
     FROM attendance a
-    JOIN users u ON u.id = a.staff_id
+    LEFT JOIN users u ON u.id = a.staff_id
     ORDER BY a.attendance_date DESC, a.check_in DESC
   `);
 
   res.render("attendance", { records: result.rows.map(a => ({...a, work_date:a.attendance_date})) });
+}));
+
+app.post("/admin/attendance/:id/update", requireAdmin, asyncRoute(async (req, res) => {
+  const id = Number(req.params.id);
+  const name = String(req.body.staff_name || "").trim();
+  const phone = String(req.body.staff_phone || "").trim();
+  const checkIn = String(req.body.check_in || "");
+  if (!Number.isInteger(id) || !name || !phone || !checkIn || Number.isNaN(Date.parse(checkIn))) {
+    return res.status(400).send("Enter valid attendance details.");
+  }
+  const result = await pool.query(`
+    UPDATE attendance SET staff_name = $1, staff_phone = $2, check_in = $3,
+      attendance_date = ($3::timestamptz AT TIME ZONE 'Africa/Kampala')::date
+    WHERE id = $4 RETURNING id
+  `, [name, phone, checkIn, id]);
+  if (!result.rows.length) return res.status(404).send("Attendance record not found.");
+  res.redirect("/admin/attendance");
+}));
+
+app.post("/admin/attendance/:id/delete", requireAdmin, asyncRoute(async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id)) return res.status(400).send("Invalid attendance ID.");
+  await pool.query("DELETE FROM attendance WHERE id = $1", [id]);
+  res.redirect("/admin/attendance");
 }));
 
 // --------------------------------------------------
