@@ -1,70 +1,25 @@
-
 <!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Admin Dashboard | JOROB</title>
-  <style>
-    *{box-sizing:border-box}
-    body{margin:0;background:#f1f5f9;font-family:Arial,sans-serif;color:#1e293b}
-    header{background:#102b4e;color:white;padding:20px}
-    header h2{margin:0}
-    header p{margin-bottom:0;color:#cbd5e1}
-    .container{padding:18px;max-width:1200px;margin:auto}
-    .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:13px}
-    .card{background:white;padding:18px;border-radius:10px;box-shadow:0 2px 8px #0000000b}
-    .card p{font-size:13px;color:#64748b}
-    .number{font-size:25px;font-weight:bold;color:#17365d}
-    .money{color:#087857}
-    .menu{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:12px;margin-top:22px}
-    .menu a{background:white;padding:18px;text-decoration:none;color:#17365d;border-radius:9px;font-weight:bold;border:1px solid #e2e8f0}
-    .menu a:hover{background:#e8f0fa}
-    button{background:#dc2626;color:white;border:0;padding:11px 17px;border-radius:7px}
-    footer{margin-top:25px;color:#64748b;font-size:13px}
-  </style>
-</head>
-<body>
-<header>
-  <h2>JOROB TENT AND CHAIRS SERVICES</h2>
-  <p>Administrator control panel | Welcome, <%= user.full_name %></p>
-  <form method="POST" action="/logout">
-    <button type="submit">Logout</button>
-  </form>
-</header>
-
-<main class="container">
-  <h2>Business overview</h2>
-
-  <section class="grid">
-    <div class="card"><p>Staff members</p><div class="number"><%= stats.staff %></div></div>
-    <div class="card"><p>Registered clients</p><div class="number"><%= stats.clients %></div></div>
-    <div class="card"><p>Equipment types</p><div class="number"><%= stats.equipmentTypes %></div></div>
-    <div class="card"><p>Total physical stock</p><div class="number"><%= stats.stock %></div></div>
-    <div class="card"><p>Bookings</p><div class="number"><%= stats.booked %></div></div>
-    <div class="card"><p>Currently hired</p><div class="number"><%= stats.hired %></div></div>
-    <div class="card"><p>Completed returns</p><div class="number"><%= stats.returned %></div></div>
-    <div class="card"><p>Staff checked in today</p><div class="number"><%= stats.attendance %></div></div>
-    <div class="card"><p>Cash collected</p><div class="number money">UGX <%= Number(stats.collected).toLocaleString() %></div></div>
-    <div class="card"><p>Business expenses</p><div class="number">UGX <%= Number(stats.expenses).toLocaleString() %></div></div>
-    <div class="card"><p>Cash profit / loss</p><div class="number money">UGX <%= Number(stats.cashDifference).toLocaleString() %></div></div>
-  </section>
-
-  <h2>Management</h2>
-
-  <section class="menu">
-    <a href="/admin/staff">Staff management</a>
-    <a href="/admin/equipment">Equipment and prices</a>
-    <a href="/admin/clients">Client records</a>
-    <a href="/admin/bookings">Hiring records</a>
-    <a href="/admin/returns">Return records</a>
-    <a href="/admin/payments">Cash payments</a>
-    <a href="/admin/attendance">Staff attendance</a>
-    <a href="/admin/expenses">Business expenses</a>
-    <a href="/admin/reports">Financial reports</a>
-  </section>
-
-  <footer>JOROB business management system · Administrator access</footer>
-</main>
-</body>
-</html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Admin Dashboard | JOROB</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f1f5f9;font-family:Arial,sans-serif;color:#1e293b}header{background:#102b4e;color:white;padding:20px}header h2{margin:0}header p{color:#cbd5e1}.container{padding:18px;max-width:1200px;margin:auto}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:13px}.card{background:white;padding:18px;border-radius:10px;box-shadow:0 2px 8px #0000000b}.card p{font-size:13px;color:#64748b}.number{font-size:25px;font-weight:bold;color:#17365d}.money{color:#087857}.pending{border:2px solid #f59e0b}.menu{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-top:18px}.menu a{background:white;padding:18px;text-decoration:none;color:#17365d;border-radius:9px;font-weight:bold;border:1px solid #e2e8f0}.menu a:hover{background:#e8f0fa}button{background:#dc2626;color:white;border:0;padding:11px 17px;border-radius:7px}footer{margin-top:25px;color:#64748b;font-size:13px}
+</style></head><body>
+<header><h2>JOROB TENT AND CHAIRS SERVICES</h2><p>Administrator control panel | Welcome, <%= user.full_name %></p><form method="POST" action="/logout"><button type="submit">Logout</button></form></header>
+<main class="container"><h2>Business overview</h2>
+<section class="grid">
+<div class="card"><p>Staff members</p><div class="number"><%= stats.staff %></div></div>
+<div class="card"><p>Registered clients</p><div class="number"><%= stats.clients %></div></div>
+<div class="card"><p>Tent stock</p><div class="number"><%= stats.tents %></div></div>
+<div class="card"><p>Chair stock</p><div class="number"><%= stats.chairs %></div></div>
+<div class="card"><p>All equipment types</p><div class="number"><%= stats.equipmentTypes %></div></div>
+<div class="card"><p>Total physical stock</p><div class="number"><%= stats.stock %></div></div>
+<div class="card pending"><p>Pending bookings</p><div class="number"><%= stats.pending %></div></div>
+<div class="card"><p>Currently hired</p><div class="number"><%= stats.hired %></div></div>
+<div class="card"><p>Returned units (total)</p><div class="number"><%= stats.returned %></div></div>
+<div class="card"><p>Staff checked in today</p><div class="number"><%= stats.attendance %></div></div>
+<div class="card"><p>Cash collected</p><div class="number money">UGX <%= Number(stats.collected).toLocaleString("en-UG") %></div></div>
+<div class="card"><p>Business expenses</p><div class="number">UGX <%= Number(stats.expenses).toLocaleString("en-UG") %></div></div>
+<div class="card"><p>Cash profit / loss</p><div class="number money">UGX <%= Number(stats.cashDifference).toLocaleString("en-UG") %></div></div>
+</section>
+<h2>Management controls</h2><section class="menu">
+<a href="/admin/staff">Staff control</a><a href="/admin/clients">Client control</a><a href="/staff/new-hire">Register hire</a><a href="/admin/bookings">Booking control</a><a href="/admin/returns">Return control</a><a href="/admin/pending">Pending control (<%= stats.pending %>)</a><a href="/admin/equipment">Tents and chairs inventory</a><a href="/admin/payments">Cash payments</a><a href="/admin/attendance">Staff attendance</a><a href="/admin/expenses">Business expenses</a><a href="/admin/reports">Financial reports</a>
+</section><footer>JOROB business management system · Administrator access</footer></main></body></html>
