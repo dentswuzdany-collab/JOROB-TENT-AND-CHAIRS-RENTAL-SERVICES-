@@ -991,32 +991,13 @@ app.post("/staff/new-hire", asyncRoute(async (req, res) => {
     const clientId = clientResult.rows[0].id;
     const hireEnd = addDays(hireStart, hireDays);
 
-    const bookingResult = await db.query(`
-      INSERT INTO bookings (
-        client_id,
-        hire_start,
-        hire_end,
-        hire_days,
-        total_amount,
-        status,
-        created_by,
-        created_by_name,
-        created_by_phone,
-        notes
-      )
-      VALUES ($1, $2, $3, $4, $5, 'reserved', $6, $7, $8, $9)
-      RETURNING id
-    `, [
-      clientId,
-      hireStart,
-      hireEnd,
-      hireDays,
-      totalAmount,
-      req.session.user ? req.session.user.id : null,
-      String(req.body.staff_name || "").trim(),
-      String(req.body.staff_phone || "").trim(),
-      String(req.body.notes || "").trim()
-    ]);
+    const recordStatus = req.body.record_type === "hire" ? "hired" : "reserved";
+    const bookingResult = await db.query(
+      "INSERT INTO bookings (client_id, hire_start, hire_end, hire_days, total_amount, status, created_by, created_by_name, created_by_phone, handover_by, handover_by_name, handover_by_phone, handover_at, notes) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,CASE WHEN $6='hired' THEN $7 ELSE NULL END,CASE WHEN $6='hired' THEN $8 ELSE NULL END,CASE WHEN $6='hired' THEN $9 ELSE NULL END,CASE WHEN $6='hired' THEN NOW() ELSE NULL END,$10) RETURNING id",
+      [clientId, hireStart, hireEnd, hireDays, totalAmount, recordStatus,
+       req.session.user ? req.session.user.id : null, staffName, staffPhone,
+       String(req.body.notes || "").trim()]
+    );
 
     const bookingId = bookingResult.rows[0].id;
 
@@ -1269,6 +1250,24 @@ app.post("/staff/booking/:id/payment", asyncRoute(async (req, res) => {
 }));
 
 
+// Staff Desk expense entry. Staff can record expenses without administrator access.
+app.post("/staff/expenses", asyncRoute(async (req, res) => {
+  const description = String(req.body.description || "").trim();
+  const category = String(req.body.category || "").trim();
+  const amount = Number(req.body.amount);
+  const expenseDate = String(req.body.expense_date || new Date().toISOString().slice(0, 10));
+  const staffName = String(req.body.staff_name || "").trim();
+  const staffPhone = String(req.body.staff_phone || "").trim();
+  if (!description || !validPositiveNumber(amount) || !validDate(expenseDate) || !staffName || !staffPhone) {
+    return res.status(400).send("Enter the expense description, valid amount and date, and staff name and phone.");
+  }
+  await pool.query(
+    "INSERT INTO expenses (description, category, amount, expense_date, recorded_by) VALUES ($1, $2, $3, $4, $5)",
+    [description, category, amount, expenseDate, req.session.user ? req.session.user.id : null]
+  );
+  res.redirect("/staff?expense=recorded");
+}));
+
 // --------------------------------------------------
 // ADMIN: PENDING BOOKINGS
 // --------------------------------------------------
@@ -1458,19 +1457,28 @@ app.post("/admin/bookings/:id/update", requireAdmin, asyncRoute(async (req, res)
 
 app.post("/admin/bookings/:id/delete", requireAdmin, asyncRoute(async (req, res) => {
   const id = Number(req.params.id);
-  if (!Number.isInteger(id)) return res.status(400).send("Invalid booking ID.");
-  const result = await pool.query(`
-    SELECT b.status, COALESCE(SUM(bi.quantity - bi.returned_quantity), 0) AS outstanding
-    FROM bookings b LEFT JOIN booking_items bi ON bi.booking_id = b.id
-    WHERE b.id = $1 GROUP BY b.id
-  `, [id]);
-  if (!result.rows.length) return res.status(404).send("Booking not found.");
-  if (result.rows[0].status === "completed") return res.status(409).send("Completed bookings cannot be cancelled.");
-  if (result.rows[0].status === "hired" && Number(result.rows[0].outstanding) > 0) {
-    return res.status(409).send("Record all physical equipment returns before cancelling this hire.");
+  if (!Number.isInteger(id) || id <= 0) return res.status(400).send("Invalid booking ID.");
+  const db = await pool.connect();
+  try {
+    await db.query("BEGIN");
+    const booking = await db.query("SELECT id FROM bookings WHERE id = $1 FOR UPDATE", [id]);
+    if (!booking.rows.length) {
+      await db.query("ROLLBACK");
+      return res.status(404).send("Booking not found.");
+    }
+    // Permanent removal includes linked payment and return history.
+    await db.query("DELETE FROM returns WHERE booking_id = $1", [id]);
+    await db.query("DELETE FROM payments WHERE booking_id = $1", [id]);
+    await db.query("DELETE FROM booking_items WHERE booking_id = $1", [id]);
+    await db.query("DELETE FROM bookings WHERE id = $1", [id]);
+    await db.query("COMMIT");
+    res.redirect("/admin/bookings?deleted=1");
+  } catch (error) {
+    await db.query("ROLLBACK");
+    throw error;
+  } finally {
+    db.release();
   }
-  await pool.query("UPDATE bookings SET status = 'cancelled' WHERE id = $1", [id]);
-  res.redirect("/admin/bookings");
 }));
 
 // --------------------------------------------------
