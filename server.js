@@ -785,32 +785,41 @@ app.post("/admin/equipment/:id/update", requireAdmin, asyncRoute(async (req, res
 // --------------------------------------------------
 
 app.get("/staff", asyncRoute(async (req, res) => {
-  const [equipment, bookings, attendance, heroSetting] = await Promise.all([
+  const [equipmentResult, bookingsResult, attendance, heroSetting] = await Promise.all([
     getEquipmentAvailability(pool),
     pool.query(`
-      SELECT b.id, b.hire_start, b.hire_end, b.hire_days, b.status, b.total_amount,
+      SELECT b.id, b.hire_start, b.hire_end, b.hire_days, b.status, b.total_amount, b.created_at,
         c.full_name AS client_name, c.phone AS client_phone, c.destination,
         COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.booking_id = b.id), 0) AS paid_amount,
-        COALESCE((SELECT SUM(bi.quantity - bi.returned_quantity) FROM booking_items bi WHERE bi.booking_id = b.id), 0) AS outstanding_equipment
+        COALESCE((SELECT SUM(bi.quantity - bi.returned_quantity) FROM booking_items bi WHERE bi.booking_id = b.id), 0)::INTEGER AS outstanding_equipment,
+        COALESCE((SELECT SUM(bi.quantity) FROM booking_items bi WHERE bi.booking_id = b.id), 0)::INTEGER AS equipment_quantity,
+        COALESCE((SELECT STRING_AGG(e.name || ' × ' || bi.quantity::text, ', ' ORDER BY e.name)
+          FROM booking_items bi JOIN equipment e ON e.id = bi.equipment_id WHERE bi.booking_id = b.id), 'No equipment') AS equipment_details,
+        (SELECT MAX(r.returned_at) FROM returns r WHERE r.booking_id = b.id) AS last_returned_at
       FROM bookings b JOIN clients c ON c.id = b.client_id
-      WHERE b.status IN ('reserved', 'hired')
       ORDER BY b.created_at DESC
     `),
     pool.query("SELECT COUNT(*) FROM attendance WHERE attendance_date = CURRENT_DATE"),
     pool.query("SELECT setting_value FROM app_settings WHERE setting_key = $1", ["home_image_url"])
   ]);
-
+  const bookings = bookingsResult.rows.map(b => ({
+    ...b,
+    paid_amount: money(b.paid_amount),
+    balance: Math.max(0, money(b.total_amount) - money(b.paid_amount)),
+    outstanding_equipment: Number(b.outstanding_equipment)
+  }));
+  const pendingBookings = bookings.filter(b => b.status === "reserved");
+  const activeHires = bookings.filter(b => b.status === "hired" && b.outstanding_equipment > 0);
+  const pendingEquipmentCount = pendingBookings.reduce((sum, b) => sum + b.outstanding_equipment, 0);
+  const returnableHires = bookings.filter(b => ["reserved", "hired"].includes(b.status) && b.outstanding_equipment > 0);
   res.render("staff-dashboard", {
     user: req.session.user || null,
-    equipment,
-    bookings: bookings.rows.map(b => ({
-      ...b,
-      full_name: b.client_name,
-      phone: b.client_phone,
-      total_charge: b.total_amount,
-      paid: b.paid_amount
-    })),
-    checkedIn: false,
+    equipment: equipmentResult,
+    bookings,
+    pendingBookings,
+    activeHires,
+    returnableHires,
+    pendingEquipmentCount,
     attendanceCount: Number(attendance.rows[0].count),
     heroImage: heroSetting.rows[0]?.setting_value || "/images/jorob-event-hero.svg"
   });
@@ -868,14 +877,23 @@ app.post("/admin/attendance/:id/delete", requireAdmin, asyncRoute(async (req, re
 // STAFF: CREATE HIRE / BOOKING
 // --------------------------------------------------
 
-app.get("/staff/new-booking", (req, res) => res.redirect("/staff/new-hire"));
+app.get("/staff/new-booking", (req, res) => res.redirect("/staff/booking"));
+app.get("/staff/booking", asyncRoute(async (req, res) => {
+  const equipment = await getEquipmentAvailability(pool);
+  res.render("new-hire", { equipment, error: null, recordType: "booking" });
+}));
+app.get("/staff/direct-hire", asyncRoute(async (req, res) => {
+  const equipment = await getEquipmentAvailability(pool);
+  res.render("new-hire", { equipment, error: null, recordType: "hire" });
+}));
 
 app.get("/staff/new-hire", asyncRoute(async (req, res) => {
   const equipment = await getEquipmentAvailability(pool);
 
   res.render("new-hire", {
     equipment,
-    error: null
+    error: null,
+    recordType: "hire"
   });
 }));
 
@@ -902,7 +920,8 @@ app.post("/staff/new-hire", asyncRoute(async (req, res) => {
     const equipment = await getEquipmentAvailability(pool);
     return res.status(400).render("new-hire", {
       equipment,
-      error: "Enter valid client details, a valid start date and hire duration."
+      error: "Enter valid client details, a valid start date and hire duration.",
+      recordType: req.body.record_type === "booking" ? "booking" : "hire"
     });
   }
 
@@ -918,7 +937,8 @@ app.post("/staff/new-hire", asyncRoute(async (req, res) => {
     const equipment = await getEquipmentAvailability(pool);
     return res.status(400).render("new-hire", {
       equipment,
-      error: "The equipment selection is incomplete. Please try again."
+      error: "The equipment selection is incomplete. Please try again.",
+      recordType: req.body.record_type === "booking" ? "booking" : "hire"
     });
   }
 
@@ -932,7 +952,8 @@ app.post("/staff/new-hire", asyncRoute(async (req, res) => {
       const equipment = await getEquipmentAvailability(pool);
       return res.status(400).render("new-hire", {
         equipment,
-        error: "Invalid equipment quantity."
+        error: "Invalid equipment quantity.",
+        recordType: req.body.record_type === "booking" ? "booking" : "hire"
       });
     }
 
@@ -946,7 +967,8 @@ app.post("/staff/new-hire", asyncRoute(async (req, res) => {
     const equipment = await getEquipmentAvailability(pool);
     return res.status(400).render("new-hire", {
       equipment,
-      error: "Select at least one item of equipment."
+      error: "Select at least one item of equipment.",
+      recordType: req.body.record_type === "booking" ? "booking" : "hire"
     });
   }
 
@@ -1045,6 +1067,18 @@ app.post("/staff/new-hire", asyncRoute(async (req, res) => {
 
     const bookingId = bookingResult.rows[0].id;
 
+    // Booking transactions record the cash received at reservation time.
+    if (!isDirectHire) {
+      const cashReceived = Number(req.body.cash_received);
+      if (!validPositiveNumber(cashReceived) || cashReceived > totalAmount) {
+        throw new Error(`Enter cash received between UGX 1 and the total hire charge of UGX ${totalAmount.toLocaleString("en-UG")}.`);
+      }
+      await db.query(`
+        INSERT INTO payments (booking_id, amount, received_by, received_by_name, received_by_phone, payment_method, notes)
+        VALUES ($1, $2, $3, $4, $5, 'cash', $6)
+      `, [bookingId, cashReceived, signedInUserId, staffName, staffPhone, "Cash received when booking was registered"]);
+    }
+
     for (const item of items) {
       await db.query(`
         INSERT INTO booking_items (
@@ -1073,7 +1107,8 @@ app.post("/staff/new-hire", asyncRoute(async (req, res) => {
 
     res.status(400).render("new-hire", {
       equipment,
-      error: error.message
+      error: error.message,
+      recordType: req.body.record_type === "booking" ? "booking" : "hire"
     });
   } finally {
     db.release();
@@ -1132,23 +1167,19 @@ app.get("/staff/returns/:id", asyncRoute(async (req, res) => {
     return res.status(404).send("Booking not found or already completed.");
   }
 
-  const items = await pool.query(`
-    SELECT
-      bi.id,
-      bi.equipment_id,
-      bi.quantity,
-      bi.returned_quantity,
-      e.name AS equipment_name,
-      (bi.quantity - bi.returned_quantity) AS outstanding_quantity
-    FROM booking_items bi
-    JOIN equipment e ON e.id = bi.equipment_id
-    WHERE bi.booking_id = $1
-    ORDER BY e.name
-  `, [bookingId]);
-
+  const [items, totals] = await Promise.all([
+    pool.query(`
+      SELECT bi.id, bi.equipment_id, bi.quantity, bi.returned_quantity,
+        e.name AS equipment_name, (bi.quantity - bi.returned_quantity) AS outstanding_quantity
+      FROM booking_items bi JOIN equipment e ON e.id = bi.equipment_id
+      WHERE bi.booking_id = $1 ORDER BY e.name
+    `, [bookingId]),
+    getBookingTotals(bookingId)
+  ]);
   res.render("return-equipment", {
     booking: bookingResult.rows[0],
     items: items.rows.map(item => ({...item, name:item.equipment_name, outstanding:item.outstanding_quantity})),
+    totals,
     error: null
   });
 }));
@@ -1185,7 +1216,7 @@ app.post("/staff/returns/:id", asyncRoute(async (req, res) => {
       throw new Error("This booking cannot receive further returns.");
     }
 
-    // Equipment cannot be marked as returned until at least a partial payment is recorded.
+    // Equipment cannot be marked as returned until the full hire charge is paid.
     const paymentCheck = await db.query(`
       SELECT b.total_amount,
              COALESCE(SUM(p.amount), 0) AS paid_amount
@@ -1195,8 +1226,9 @@ app.post("/staff/returns/:id", asyncRoute(async (req, res) => {
       GROUP BY b.id, b.total_amount
     `, [bookingId]);
     const paidAmount = money(paymentCheck.rows[0]?.paid_amount || 0);
-    if (paidAmount <= 0) {
-      throw new Error("Return blocked: record a partial or full payment for this hire before confirming equipment return.");
+    if (paidAmount < money(paymentCheck.rows[0]?.total_amount || 0)) {
+      const balance = Math.max(0, money(paymentCheck.rows[0]?.total_amount || 0) - paidAmount);
+      throw new Error(`Return blocked: full payment is required. Outstanding balance: UGX ${balance.toLocaleString("en-UG")}.`);
     }
 
     for (const itemId of selectedIds) {
