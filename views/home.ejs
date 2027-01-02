@@ -8,7 +8,7 @@
 *{box-sizing:border-box}body{margin:0;background:#f4f7f8;color:#263746;font-family:Arial,Helvetica,sans-serif}
 .top{background:#102b46;color:#fff;padding:18px 5%;display:flex;align-items:center;gap:16px}
 .logo{width:62px;height:62px;display:grid;place-items:center;background:#15966b;color:#fff;border-radius:14px;font-size:18px;font-weight:900;flex:none}
-.brand{flex:1}.brand strong{display:block;font-size:20px;line-height:1.25;color:#fff}.brand span{display:block;color:#d9e7ef;font-size:11px;letter-spacing:2px;margin-top:5px}
+.brand{flex:1}.brand strong{display:block;font-size:clamp(19px,3vw,27px);line-height:1.15;font-weight:900;letter-spacing:.5px;background:linear-gradient(90deg,#ffffff 0%,#8fe0ba 48%,#f5d56b 100%);-webkit-background-clip:text;background-clip:text;color:transparent;text-shadow:0 1px 0 rgba(255,255,255,.08)}.brand span{display:block;color:#d9e7ef;font-size:11px;letter-spacing:2px;margin-top:5px}
 .state{font-size:12px;font-weight:800;letter-spacing:1px;color:#b9f0d4;text-align:right}
 .nav{background:#fff;padding:12px 5%;display:flex;gap:10px;border-bottom:1px solid #d9e2e8}
 .nav a{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:11px 18px;border-radius:9px;text-decoration:none;font-weight:800;color:#102b46;background:#edf2f5;border:1px solid #d5e0e7}
@@ -19,7 +19,7 @@
 .hero img{display:block;width:100%;height:clamp(210px,36vw,390px);object-fit:cover}
 .hero-content{padding:24px clamp(18px,4vw,36px) 30px}
 .hero h1{color:#b52b36;font-size:clamp(25px,4vw,39px);line-height:1.15;margin:0 0 10px}
-.actions{display:flex;flex-wrap:wrap;gap:12px;margin-top:20px}
+.intro{max-width:680px;margin:0;color:#526575;font-size:14px;line-height:1.6}.actions{display:flex;flex-wrap:wrap;gap:12px;margin-top:20px}
 .btn{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:13px 20px;border-radius:9px;background:#15966b;color:#fff!important;border:2px solid #0c704e;text-decoration:none;font-weight:800;box-shadow:0 3px 0 #0a563d}
 .btn.secondary{background:#102b46;border-color:#071a2b;box-shadow:0 3px 0 #071a2b}
 .btn:hover,.nav a:hover{filter:brightness(.94);transform:translateY(-1px)}
@@ -28,13 +28,13 @@
 </style>
 </head>
 <body>
-<header class="top"><div class="logo">JOROB</div><div class="brand"><strong>JOROB TENT &amp; CHAIRS SERVICES</strong><span>STAFF OPERATIONS</span></div><div class="state">STAFF<br>WORKSPACE</div></header>
+<header class="top"><div class="logo">JOROB</div><div class="brand"><strong>JOROB RENTAL SERVICES</strong><span>TENTS &amp; CHAIRS FOR EVERY OCCASION</span></div><div class="state">STAFF<br>WORKSPACE</div></header>
 <nav class="nav"><a class="active" href="/staff" aria-current="page">Staff Desk</a><a class="admin" href="/login">Admin Login</a></nav>
 <main class="wrap">
 <section class="hero">
 <img src="<%= heroImage || '/images/jorob-event-hero.svg' %>" alt="JOROB event tent and rental chairs">
 <div class="hero-content">
-<h1>JOROB STAFF DESK</h1>
+<h1>JOROB STAFF DESK</h1><p class="intro">We offer tents and chairs for rent for all kinds of occasions — from family celebrations to weddings and corporate events.</p>
 <div class="actions"><a class="btn" href="/staff">Open Staff Desk</a><a class="btn secondary" href="/staff/new-booking">Register Booking</a></div>
 </div>
 </section>
