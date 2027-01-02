@@ -783,7 +783,7 @@ app.post("/admin/equipment/:id/update", requireAdmin, asyncRoute(async (req, res
 // --------------------------------------------------
 
 app.get("/staff", asyncRoute(async (req, res) => {
-  const [equipmentResult, bookingsResult, attendance, heroSetting] = await Promise.all([
+  const [equipmentResult, bookingsResult, returnRecordsResult, attendance, heroSetting] = await Promise.all([
     getEquipmentAvailability(pool),
     pool.query(`
       SELECT b.id, b.hire_start, b.hire_end, b.hire_days, b.status, b.total_amount, b.created_at,
@@ -797,6 +797,17 @@ app.get("/staff", asyncRoute(async (req, res) => {
       FROM bookings b JOIN clients c ON c.id = b.client_id
       ORDER BY b.created_at DESC
     `),
+    pool.query(`
+      SELECT r.id, r.booking_id, r.quantity, r.returned_at,
+        r.received_by_name, r.received_by_phone, r.notes,
+        e.name AS equipment_name, e.category,
+        c.full_name AS client_name, c.phone AS client_phone, c.destination
+      FROM returns r
+      JOIN bookings b ON b.id = r.booking_id
+      JOIN clients c ON c.id = b.client_id
+      JOIN equipment e ON e.id = r.equipment_id
+      ORDER BY r.returned_at DESC, r.id DESC
+    `),
     pool.query("SELECT COUNT(*) FROM attendance WHERE attendance_date = CURRENT_DATE"),
     pool.query("SELECT setting_value FROM app_settings WHERE setting_key = $1", ["home_image_url"])
   ]);
@@ -809,14 +820,14 @@ app.get("/staff", asyncRoute(async (req, res) => {
   const pendingBookings = bookings.filter(b => b.status === "reserved");
   const activeHires = bookings.filter(b => b.status === "hired" && b.outstanding_equipment > 0);
   const pendingEquipmentCount = pendingBookings.reduce((sum, b) => sum + b.outstanding_equipment, 0);
-  const returnableHires = bookings.filter(b => b.status === "hired" && b.outstanding_equipment > 0);
+  const returnRecords = returnRecordsResult.rows;
   res.render("staff-dashboard", {
     user: req.session.user || null,
     equipment: equipmentResult,
     bookings,
     pendingBookings,
     activeHires,
-    returnableHires,
+    returnRecords,
     pendingEquipmentCount,
     attendanceCount: Number(attendance.rows[0].count),
     heroImage: heroSetting.rows[0]?.setting_value || "/images/jorob-event-hero.svg"
@@ -1000,10 +1011,6 @@ app.post("/staff/new-hire", asyncRoute(async (req, res) => {
       }
 
       const quantity = selected.get(equipmentItem.id);
-      if (req.body.record_type === "hire" && String(equipmentItem.category).toLowerCase() !== "tent") {
-        throw new Error("Direct Hire is for tents only. Use Booking to reserve chairs and other equipment.");
-      }
-
       const committedResult = await db.query(`
         SELECT COALESCE(SUM(bi.quantity - bi.returned_quantity), 0) AS committed
         FROM booking_items bi
