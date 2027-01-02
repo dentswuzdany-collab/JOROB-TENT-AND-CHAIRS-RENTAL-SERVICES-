@@ -325,15 +325,13 @@ async function getEquipmentAvailability(db = pool, includeInactive = false) {
           ELSE 0
         END
       ), 0)::INTEGER AS committed,
-      (
-        e.total_stock - COALESCE(SUM(
+      GREATEST(0, e.total_stock - COALESCE(SUM(
           CASE
             WHEN b.status IN ('reserved', 'hired')
             THEN bi.quantity - bi.returned_quantity
             ELSE 0
           END
-        ), 0)
-      )::INTEGER AS available
+        ), 0))::INTEGER AS available
     FROM equipment e
     LEFT JOIN booking_items bi ON bi.equipment_id = e.id
     LEFT JOIN bookings b ON b.id = bi.booking_id
@@ -811,7 +809,7 @@ app.get("/staff", asyncRoute(async (req, res) => {
   const pendingBookings = bookings.filter(b => b.status === "reserved");
   const activeHires = bookings.filter(b => b.status === "hired" && b.outstanding_equipment > 0);
   const pendingEquipmentCount = pendingBookings.reduce((sum, b) => sum + b.outstanding_equipment, 0);
-  const returnableHires = bookings.filter(b => ["reserved", "hired"].includes(b.status) && b.outstanding_equipment > 0);
+  const returnableHires = bookings.filter(b => b.status === "hired" && b.outstanding_equipment > 0);
   res.render("staff-dashboard", {
     user: req.session.user || null,
     equipment: equipmentResult,
@@ -1163,7 +1161,7 @@ app.get("/staff/returns/:id", asyncRoute(async (req, res) => {
     FROM bookings b
     JOIN clients c ON c.id = b.client_id
     WHERE b.id = $1
-      AND b.status IN ('reserved', 'hired')
+      AND b.status = 'hired'
   `, [bookingId]);
 
   if (!bookingResult.rows.length) {
@@ -1215,7 +1213,7 @@ app.post("/staff/returns/:id", asyncRoute(async (req, res) => {
       SELECT id, status FROM bookings WHERE id = $1 FOR UPDATE
     `, [bookingId]);
     if (!bookingResult.rows.length ||
-        !["reserved", "hired"].includes(bookingResult.rows[0].status)) {
+        bookingResult.rows[0].status !== "hired") {
       throw new Error("This booking cannot receive further returns.");
     }
 
