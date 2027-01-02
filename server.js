@@ -982,7 +982,7 @@ app.post("/staff/new-hire", asyncRoute(async (req, res) => {
     const equipmentIds = [...selected.keys()].sort((a, b) => a - b);
 
     const locked = await db.query(`
-      SELECT id, name, total_stock, daily_price, active
+      SELECT id, name, category, total_stock, daily_price, active
       FROM equipment
       WHERE id = ANY($1::INTEGER[])
       ORDER BY id
@@ -1002,6 +1002,9 @@ app.post("/staff/new-hire", asyncRoute(async (req, res) => {
       }
 
       const quantity = selected.get(equipmentItem.id);
+      if (req.body.record_type === "hire" && String(equipmentItem.category).toLowerCase() !== "tent") {
+        throw new Error("Direct Hire is for tents only. Use Booking to reserve chairs and other equipment.");
+      }
 
       const committedResult = await db.query(`
         SELECT COALESCE(SUM(bi.quantity - bi.returned_quantity), 0) AS committed
