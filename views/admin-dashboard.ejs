@@ -1,2 +1,76 @@
-<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Administrator Dashboard | JOROB</title><style>*{box-sizing:border-box}body{margin:0;background:#f3fbfa;color:#17384a;font-family:Arial,sans-serif}.top{background:linear-gradient(110deg,#e9fff8,#dff4ff);padding:20px 4%;display:flex;justify-content:space-between;align-items:center;gap:12px;border-bottom:1px solid #ccebe4}.top h1{font-size:22px;margin:0;color:#087d79}.top p{margin:5px 0;color:#63808b}.top button{background:#e55e67;color:#fff;border:0;border-radius:9px;padding:10px 15px;font-weight:bold}.wrap{max-width:1200px;margin:auto;padding:22px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:14px}.card{background:white;border:1px solid #dcefeb;border-radius:16px;padding:18px;box-shadow:0 5px 18px #0b8d7c08}.card p{color:#718792;font-size:13px;margin:0 0 10px}.num{font-size:25px;font-weight:800;color:#087d79}.num.money{color:#0a9b73}.card.pending{background:#fffaf0;border-color:#f5dca1}.card.pending .num{color:#c17c12}.menu{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin:18px 0}.menu a{background:white;border:1px solid #dcefeb;border-radius:13px;padding:17px;color:#176a62;text-decoration:none;font-weight:bold}.menu a:hover{background:#e7fbf5;border-color:#9adfcf}.menu span{display:block;color:#7b929b;font-size:12px;font-weight:normal;margin-top:6px}.banner{background:linear-gradient(120deg,#0a9d8b,#5bc7a3);border-radius:18px;color:white;padding:23px;margin:20px 0}.banner h2{margin:0 0 8px}.banner p{margin:0;color:#e5fff6}@media(max-width:600px){.wrap{padding:16px 13px}.top h1{font-size:18px}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.card{padding:13px}.num{font-size:21px}}</style><link rel="stylesheet" href="/jorob-brand.css">
-</head><body><header class="top"><div><h1>JOROB TENT &amp; CHAIRS SERVICES</h1><p>Administrator control centre · Welcome, <%= user.full_name %></p></div><form method="POST" action="/logout"><button type="submit">Logout</button></form></header><main class="wrap"><section class="banner"><h2>Business overview</h2><p>Monitor bookings, hires, returns, staff activity, stock and payments from one place.</p></section><section class="grid"><div class="card"><p>Registered clients</p><div class="num"><%= stats.clients %></div></div><div class="card"><p>Tent stock</p><div class="num"><%= stats.tents %></div></div><div class="card"><p>Chair stock</p><div class="num"><%= stats.chairs %></div></div><div class="card"><p>Equipment types</p><div class="num"><%= stats.equipmentTypes %></div></div><div class="card"><p>Total stock units</p><div class="num"><%= stats.stock %></div></div><div class="card pending"><p>Pending bookings</p><div class="num"><%= stats.pending %></div></div><div class="card"><p>Currently hired</p><div class="num"><%= stats.hired %></div></div><div class="card"><p>Returned units</p><div class="num"><%= stats.returned %></div></div><div class="card"><p>Staff checked in today</p><div class="num"><%= stats.attendance %></div></div><div class="card"><p>Cash collected</p><div class="num money">UGX <%= Number(stats.collected).toLocaleString("en-UG") %></div></div><div class="card"><p>Business expenses</p><div class="num">UGX <%= Number(stats.expenses).toLocaleString("en-UG") %></div></div><div class="card"><p>Cash profit / loss</p><div class="num money">UGX <%= Number(stats.cashDifference).toLocaleString("en-UG") %></div></div></section><h2>Management controls</h2><section class="menu"><a href="/admin/clients">Client control<span>Add, edit and archive clients</span></a><a href="/staff/new-booking">Register booking<span>Create a customer booking</span></a><a href="/admin/bookings">Booking &amp; hire control<span>Edit bookings and cancel safely</span></a><a href="/admin/returns">Return control<span>Inspect equipment return history</span></a><a href="/admin/pending">Pending control (<%= stats.pending %>)<span>Review bookings awaiting handover</span></a><a href="/admin/equipment">Stock control<span>Add, edit and archive tents and chairs</span></a><a href="/admin/payments">Payment control<span>Edit or remove payment records</span></a><a href="/admin/attendance">Staff activity records<span>Review attendance history</span></a><a href="/admin/settings">Homepage picture<span>Upload or replace the Staff Desk hero picture</span></a><a href="/admin/expenses">Business expenses<span>Manage recorded expenses</span></a><a href="/admin/reports">Financial reports<span>Review business performance</span></a></section></main><footer style="margin-top:36px;padding:24px 16px;text-align:center;background:#e9faf5;border-top:1px solid #ccebe4;color:#285b59;font:14px Arial,sans-serif;line-height:1.9"><strong>Contact developer</strong><br><a style="color:#087d79;font-weight:700;text-decoration:none" href="mailto:opokinnocent4@gmail.com">opokinnocent4@gmail.com</a><br><a style="color:#087d79;font-weight:700;text-decoration:none" href="https://wa.me/256766750587" target="_blank" rel="noopener noreferrer">WhatsApp: 0766750587</a></footer></body></html>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Admin Dashboard | JOROB</title>
+<link rel="stylesheet" href="/jorob-brand.css">
+<style>
+:root{--navy:#102b46;--navy2:#0a1d32;--green:#15966b;--red:#b52b36;--ink:#263746;--muted:#647586;--line:#d9e2e8}
+*{box-sizing:border-box}
+body{margin:0;background:#f2f5f7;color:var(--ink);font-family:Arial,sans-serif}
+.admin-top{background:var(--navy);color:#fff;padding:17px clamp(14px,4vw,42px);display:flex;align-items:center;justify-content:space-between;gap:14px}
+.brand h1{font-size:19px;line-height:1.2;margin:0;color:#fff;letter-spacing:.2px}
+.brand p{margin:5px 0 0;color:#d7e5ed;font-size:13px}
+.logout{display:inline-flex;align-items:center;justify-content:center;min-height:40px;padding:0 16px;background:var(--red);color:#fff;text-decoration:none;border:0;border-radius:9px;font-weight:700}
+main{width:min(1160px,100%);margin:auto;padding:22px clamp(12px,3vw,28px) 34px}
+.section-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 12px}
+.section-head h2{font-size:17px;margin:0;color:var(--red)}
+.section-head span{font-size:12px;color:var(--muted)}
+.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:11px;margin-bottom:25px}
+.stat{display:flex;flex-direction:column;align-items:flex-start;justify-content:space-between;gap:11px;min-height:105px;padding:14px;background:#fff;border:1px solid var(--line);border-radius:12px;text-decoration:none;box-shadow:0 3px 10px rgba(16,43,70,.05);transition:transform .15s,border-color .15s}
+.stat:hover,.stat:focus-visible{transform:translateY(-2px);border-color:var(--green);outline:2px solid #15966b22}
+.stat-label{font-size:12px;font-weight:700;color:var(--muted);line-height:1.3}
+.stat-value{display:inline-flex;align-items:center;justify-content:center;min-width:43px;min-height:37px;padding:5px 12px;border-radius:9px;background:var(--green);color:#fff;font-size:20px;font-weight:800;line-height:1.1;font-variant-numeric:tabular-nums}
+.stat.money .stat-value{font-size:15px;min-height:35px}
+.stat.alert .stat-value{background:var(--red)}
+.stat.navy .stat-value{background:var(--navy)}
+.controls{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.control{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:55px;padding:13px 15px;background:var(--navy);color:#fff;border:1px solid var(--navy);border-radius:10px;text-decoration:none;font-size:14px;font-weight:700;transition:background .15s,transform .15s}
+.control::after{content:"›";font-size:23px;line-height:15px;color:#8fe0ba}
+.control:hover,.control:focus-visible{background:var(--green);border-color:var(--green);transform:translateY(-1px);outline:2px solid #15966b30}
+footer{margin-top:14px;padding:18px 12px;text-align:center;background:var(--navy2);color:#eaf1f6;font-size:13px;line-height:1.8}
+footer a{color:#8de0ba;font-weight:700;text-decoration:none}
+@media(max-width:760px){.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.controls{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:420px){.admin-top{align-items:flex-start}.brand h1{font-size:16px}.brand p{font-size:12px}.logout{padding:0 12px;font-size:12px;min-height:36px}.stats{gap:8px}.stat{min-height:91px;padding:11px}.stat-value{font-size:18px;min-height:34px}.controls{gap:8px}.control{font-size:12px;min-height:51px;padding:11px 10px}}
+</style>
+</head>
+<body>
+<header class="admin-top">
+ <div class="brand"><h1>JOROB TENT &amp; CHAIRS</h1><p>Administrator · <%= user.full_name %></p></div>
+ <form method="POST" action="/logout"><button class="logout" type="submit">Logout</button></form>
+</header>
+<main>
+ <section aria-labelledby="overview-title">
+  <div class="section-head"><h2 id="overview-title">BUSINESS OVERVIEW</h2><span>Tap a figure to open its records</span></div>
+  <div class="stats">
+   <a class="stat" href="/admin/clients"><span class="stat-label">Clients</span><span class="stat-value"><%= stats.clients %></span></a>
+   <a class="stat" href="/admin/equipment"><span class="stat-label">Tents in stock</span><span class="stat-value"><%= stats.tents %></span></a>
+   <a class="stat" href="/admin/equipment"><span class="stat-label">Chairs in stock</span><span class="stat-value"><%= stats.chairs %></span></a>
+   <a class="stat alert" href="/admin/pending"><span class="stat-label">Pending bookings</span><span class="stat-value"><%= stats.pending %></span></a>
+   <a class="stat navy" href="/admin/bookings"><span class="stat-label">Active hires</span><span class="stat-value"><%= stats.hired %></span></a>
+   <a class="stat money" href="/admin/payments"><span class="stat-label">Cash collected · UGX</span><span class="stat-value"><%= Number(stats.collected).toLocaleString("en-UG") %></span></a>
+   <a class="stat money" href="/admin/expenses"><span class="stat-label">Expenses · UGX</span><span class="stat-value"><%= Number(stats.expenses).toLocaleString("en-UG") %></span></a>
+   <a class="stat money navy" href="/admin/reports"><span class="stat-label">Cash balance · UGX</span><span class="stat-value"><%= Number(stats.cashDifference).toLocaleString("en-UG") %></span></a>
+  </div>
+ </section>
+ <section aria-labelledby="controls-title">
+  <div class="section-head"><h2 id="controls-title">ADMIN CONTROLS</h2></div>
+  <nav class="controls" aria-label="Administrator controls">
+   <a class="control" href="/admin/bookings">Bookings &amp; Hires</a>
+   <a class="control" href="/staff/new-booking">New Booking</a>
+   <a class="control" href="/admin/clients">Clients</a>
+   <a class="control" href="/admin/equipment">Tents &amp; Chairs Stock</a>
+   <a class="control" href="/admin/returns">Equipment Returns</a>
+   <a class="control" href="/admin/pending">Pending Bookings</a>
+   <a class="control" href="/admin/payments">Payments</a>
+   <a class="control" href="/admin/expenses">Expenses</a>
+   <a class="control" href="/admin/reports">Financial Reports</a>
+   <a class="control" href="/admin/attendance">Staff Attendance</a>
+   <a class="control" href="/admin/settings">Homepage Picture</a>
+  </nav>
+ </section>
+</main>
+<footer><strong>Developer support</strong><br><a href="mailto:opokinnocent4@gmail.com">opokinnocent4@gmail.com</a> · <a href="https://wa.me/256766750587" target="_blank" rel="noopener noreferrer">WhatsApp 0766750587</a></footer>
+</body>
+</html>
